@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { Check, Download, FileText, Upload, X } from 'lucide-react';
+import { Check, Download, FileText, SkipForward, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { portalService } from '@/services/portal-service';
 import { formatDate } from '@/lib/utils';
 import type { CandidateDocument, DocumentBoard } from '@/types/domain';
@@ -19,7 +20,7 @@ export function checkDocumentFile(file: File): string | null {
 /**
  * Quadro de documentos de uma candidatura: enviados, pendentes e quantos obrigatórios já foram.
  * O candidato e o RH veem o mesmo quadro; só o candidato recebe `onReplace` e pode trocar arquivos,
- * e só o RH recebe `onReview` para aprovar ou recusar.
+ * e só o RH recebe `onReview`: com ele, os enviados aparecem no fluxo de revisão (um por vez).
  */
 export function DocumentBoardView({ applicationId, reloadKey, onDownload, onReplace, onReview }: {
   applicationId: string; reloadKey: string | number;
@@ -51,9 +52,11 @@ export function DocumentBoardView({ applicationId, reloadKey, onDownload, onRepl
       <Chip tone={board.sentRequired >= board.totalRequired ? 'green' : 'yellow'}>{board.sentRequired} de {board.totalRequired} obrigatórios enviados</Chip>
     </div>
     <h3 className="doc-subhead">Enviados <span>{board.sent.length}</span></h3>
-    {board.sent.length > 0
-      ? board.sent.map((doc) => <DocumentRow key={doc.id} doc={doc} onDownload={onDownload} onReplace={onReplace} onReview={review} />)
-      : <p className="doc-none">Nenhum documento enviado ainda.</p>}
+    {board.sent.length === 0
+      ? <p className="doc-none">Nenhum documento enviado ainda.</p>
+      : review
+        ? <DocumentReview documents={board.sent} onDownload={onDownload} onReview={review} />
+        : board.sent.map((doc) => <DocumentRow key={doc.id} doc={doc} onDownload={onDownload} onReplace={onReplace} />)}
     <h3 className="doc-subhead">Pendentes <span>{board.pending.length}</span></h3>
     {board.pending.length > 0
       ? board.pending.map((item) => <div className="doc-row" key={item.code}>
@@ -68,14 +71,98 @@ export function DocumentBoardView({ applicationId, reloadKey, onDownload, onRepl
 /** Aprova ou recusa um documento; devolve se a revisão foi aceita. */
 export type ReviewDocument = (doc: CandidateDocument, approve: boolean) => Promise<boolean>;
 
-export function DocumentRow({ doc, onDownload, onReplace, onReview }: {
+/**
+ * Revisão do RH em duas etapas:
+ * 1. fluxo linear: um documento pendente por vez (baixar, aprovar, recusar ou pular), com progresso;
+ * 2. ao zerar a fila, a lista do que já foi decidido, com seleção manual para alterar a decisão.
+ * Não há rota para devolver um documento a "pendente": quem muda de ideia aprova ou recusa de novo.
+ */
+export function DocumentReview({ documents, onDownload, onReview }: {
+  documents: CandidateDocument[];
+  onDownload: (doc: CandidateDocument) => Promise<void>;
+  onReview: ReviewDocument;
+}) {
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [busy, setBusy] = useState<'download' | 'approve' | 'refuse' | 'bulk' | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+
+  const pending = documents.filter((doc) => doc.status === 'pendente');
+  // Pulados vão para o fim da fila, sem sair dela.
+  const queue = [...pending.filter((doc) => !skipped.includes(doc.id)), ...pending.filter((doc) => skipped.includes(doc.id))];
+  const current = queue[0];
+  const approved = documents.filter((doc) => doc.status === 'aprovado');
+  const refused = documents.filter((doc) => doc.status === 'recusado');
+  const decided = documents.length - pending.length;
+  const chosen = approved.filter((doc) => selected.includes(doc.id));
+
+  const decide = async (doc: CandidateDocument, approve: boolean) => {
+    setBusy(approve ? 'approve' : 'refuse');
+    await onReview(doc, approve);
+    setSkipped((ids) => ids.filter((id) => id !== doc.id));
+    setBusy(null);
+  };
+  const download = async (doc: CandidateDocument) => { setBusy('download'); await onDownload(doc); setBusy(null); };
+  const toggle = (id: string, on: boolean) => setSelected((ids) => on ? [...ids, id] : ids.filter((item) => item !== id));
+  const refuseSelected = async () => {
+    setBusy('bulk');
+    for (const doc of chosen) await onReview(doc, false);
+    setSelected([]);
+    setBusy(null);
+  };
+
+  return <div className="doc-review">
+    {current
+      ? <section className="review-step" aria-label="Documento em revisão">
+          <div className="review-progress">
+            <span>Documento {decided + 1} de {documents.length}</span>
+            <progress value={decided} max={documents.length} aria-label="Progresso da revisão" />
+          </div>
+          <div className="review-current">
+            <span className="doc-icon"><FileText /></span>
+            <div><strong>{current.type}</strong><small>{current.jobTitle} · {current.format.toUpperCase()} · {formatBytes(current.sizeBytes)} · enviado em {formatDate(current.sentAt)}</small></div>
+            <Button variant="outline" disabled={busy !== null} onClick={() => void download(current)}><Download />{busy === 'download' ? 'Baixando…' : 'Baixar para conferir'}</Button>
+          </div>
+          <div className="review-actions">
+            <Button disabled={busy !== null} onClick={() => void decide(current, true)}><Check />{busy === 'approve' ? 'Aprovando…' : 'Aprovar'}</Button>
+            <Button variant="outline" disabled={busy !== null} onClick={() => void decide(current, false)}><X />{busy === 'refuse' ? 'Recusando…' : 'Recusar'}</Button>
+            {queue.length > 1 && <Button variant="ghost" disabled={busy !== null} onClick={() => setSkipped((ids) => [...ids.filter((id) => id !== current.id), current.id])}><SkipForward />Pular por enquanto</Button>}
+          </div>
+          <p className="review-hint">{queue.length === 1 ? 'Este é o último documento para analisar.' : `Faltam ${queue.length - 1} depois deste.`}</p>
+        </section>
+      : documents.length > 0 && <div className="review-done"><span className="done-mark"><Check /></span><div><strong>Revisão concluída</strong><small>{approved.length} {approved.length === 1 ? 'aprovado' : 'aprovados'}{refused.length > 0 && ` · ${refused.length} ${refused.length === 1 ? 'recusado' : 'recusados'}`}. Confira a lista abaixo e altere o que for preciso.</small></div></div>}
+
+    {approved.length > 0 && <section className="review-list" aria-label="Documentos aprovados">
+      <h4 className="doc-subhead">Aprovados <span>{approved.length}</span></h4>
+      {approved.map((doc) => <div className="review-item" key={doc.id}>
+        <label className="review-check"><Checkbox checked={selected.includes(doc.id)} disabled={busy !== null} onCheckedChange={(value) => toggle(doc.id, value === true)} aria-label={`Selecionar ${doc.type}`} />
+          <span><strong>{doc.type}</strong><small>{doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)} · enviado em {formatDate(doc.sentAt)}</small></span>
+        </label>
+        <Chip tone={documentTone[doc.status]}>{documentStatus[doc.status]}</Chip>
+        <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void download(doc)}><Download />Baixar<span className="sr-only"> {doc.type}</span></Button>
+      </div>)}
+      <div className="review-bulk">
+        <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => setSelected(selected.length === approved.length ? [] : approved.map((doc) => doc.id))}>{selected.length === approved.length ? 'Limpar seleção' : 'Selecionar todos'}</Button>
+        <Button variant="destructive" size="sm" disabled={chosen.length === 0 || busy !== null} onClick={() => void refuseSelected()}><X />{busy === 'bulk' ? 'Recusando…' : chosen.length > 0 ? `Recusar ${chosen.length} selecionado${chosen.length > 1 ? 's' : ''}` : 'Recusar selecionados'}</Button>
+      </div>
+    </section>}
+
+    {refused.length > 0 && <section className="review-list" aria-label="Documentos recusados">
+      <h4 className="doc-subhead">Recusados <span>{refused.length}</span></h4>
+      {refused.map((doc) => <div className="review-item" key={doc.id}>
+        <span className="review-check"><span><strong>{doc.type}</strong><small>Aguardando uma nova versão do candidato · {doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)}</small></span></span>
+        <Chip tone={documentTone[doc.status]}>{documentStatus[doc.status]}</Chip>
+        <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void decide(doc, true)}><Check />Aprovar<span className="sr-only"> {doc.type}</span></Button>
+      </div>)}
+    </section>}
+  </div>;
+}
+
+export function DocumentRow({ doc, onDownload, onReplace }: {
   doc: CandidateDocument; onDownload: (doc: CandidateDocument) => Promise<void>;
   /** Só aparece em envios com tipo da lista: trocar o arquivo é reenviar o mesmo tipo. */
   onReplace?: (typeCode: string, file: File) => Promise<string | null>;
-  /** Só o RH revisa: aprovar ou recusar o documento enviado. */
-  onReview?: ReviewDocument;
 }) {
-  const [busy, setBusy] = useState<'download' | 'replace' | 'approve' | 'refuse' | null>(null);
+  const [busy, setBusy] = useState<'download' | 'replace' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const replace = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -93,10 +180,6 @@ export function DocumentRow({ doc, onDownload, onReplace, onReview }: {
     <div className="doc-side">
       <Chip tone={documentTone[doc.status]}>{documentStatus[doc.status]}</Chip>
       {doc.typeCode === null && <Chip tone="dashed">tipo antigo</Chip>}
-      {onReview && <>
-        <Button variant="outline" disabled={busy !== null || doc.status === 'aprovado'} onClick={async () => { setBusy('approve'); await onReview(doc, true); setBusy(null); }}><Check />{busy === 'approve' ? 'Aprovando…' : 'Aprovar'}<span className="sr-only"> {doc.type}</span></Button>
-        <Button variant="outline" disabled={busy !== null || doc.status === 'recusado'} onClick={async () => { setBusy('refuse'); await onReview(doc, false); setBusy(null); }}><X />{busy === 'refuse' ? 'Recusando…' : 'Recusar'}<span className="sr-only"> {doc.type}</span></Button>
-      </>}
       {onReplace && doc.typeCode && <>
         <input ref={fileInput} type="file" accept=".pdf,.docx" hidden aria-label={`Novo arquivo de ${doc.type}`} onChange={replace} />
         <Button variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()}><Upload />{busy === 'replace' ? 'Enviando…' : 'Substituir'}<span className="sr-only"> {doc.type}</span></Button>

@@ -726,3 +726,67 @@ a { color: var(--brand-text); text-underline-offset: 3px; }
 }
 .analysis-score { margin: 0; font-size: 1.0625rem; }
 .analysis-score strong { font-family: var(--font-display); font-size: 1.5rem; letter-spacing: -0.03em; }
+
+/* ---------- Revisão de documentos do RH: fluxo linear + lista para conferência ---------- */
+.doc-review { display: grid; gap: 14px; }
+.review-step { display: grid; gap: 16px; padding: 18px var(--pad-x); border: 1px solid var(--glass-edge); border-radius: var(--radius); background: var(--glass-field); }
+.review-progress { display: grid; gap: 8px; font-size: 0.875rem; font-weight: 600; }
+.review-progress progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 99px; background: var(--muted); overflow: hidden; }
+.review-progress progress::-webkit-progress-bar { background: var(--muted); }
+.review-progress progress::-webkit-progress-value { background: var(--tone-green); border-radius: 99px; }
+.review-progress progress::-moz-progress-bar { background: var(--tone-green); border-radius: 99px; }
+.review-current { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 12px 16px; }
+.review-current strong { font-family: var(--font-display); font-size: 1.125rem; font-weight: 700; letter-spacing: -0.01em; }
+.review-current small, .review-item small, .review-done small { display: block; margin-top: 2px; color: var(--ink-2); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-hint { margin: 0; color: var(--ink-2); font-size: 0.8125rem; }
+.review-done { display: flex; align-items: center; gap: 14px; padding: 14px var(--pad-x); border: 1px solid color-mix(in srgb, var(--tone-green) 40%, var(--glass-edge)); border-radius: var(--radius); background: color-mix(in srgb, var(--tone-green) 9%, var(--glass-field)); }
+.review-done .done-mark { width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto; }
+.review-done .done-mark svg { width: 20px; height: 20px; }
+.review-list { display: grid; gap: 8px; }
+.review-list .doc-subhead { border-top: 0; border-radius: 10px; }
+.review-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass-field); }
+.review-check { display: flex; align-items: flex-start; gap: 12px; min-width: 0; cursor: pointer; }
+.review-check [data-slot="checkbox"] { margin-top: 3px; }
+.review-check strong { font-weight: 600; }
+.review-bulk { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-top: 4px; }
+@media (max-width: 767px) {
+  .review-current { grid-template-columns: 42px minmax(0, 1fr); }
+  .review-current > [data-slot="button"] { grid-column: 1 / -1; }
+  .review-actions > [data-slot="button"] { flex: 1 1 auto; }
+  .review-item { grid-template-columns: minmax(0, 1fr); }
+  .review-bulk > [data-slot="button"] { flex: 1 1 auto; }
+}
+/* ---------- Envio de documentos do candidato: passos lineares, revisão e prévia ---------- */
+.upload-flow { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 32px; }
+.upload-panel { display: grid; gap: 18px; }
+.upload-panel h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 1.375rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 4px; }
+.upload-panel .muted { font-size: 0.9375rem; }
+.upload-pick { min-height: 7rem !important; border-style: dashed; justify-content: center; }
+.upload-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.upload-skip { justify-self: start; }
+.upload-list { display: grid; gap: 8px; }
+.upload-item { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass-field); }
+.upload-item[data-active] { border-color: var(--tone-green); box-shadow: 0 0 0 3px var(--brand-soft); }
+.upload-item .doc-icon { width: 36px; height: 36px; }
+.upload-item strong { font-weight: 600; }
+.upload-item small { display: block; margin-top: 2px; color: var(--ink-2); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.upload-item-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.upload-item .upload-item-actions { grid-column: 2; }
+.upload-skipped h3 { font-size: 0.9375rem; margin-bottom: 2px; }
+.upload-skipped p { color: var(--ink-2); font-size: 0.875rem; margin-bottom: 8px; }
+.upload-skipped .tag { cursor: pointer; padding-right: 11px; }
+.preview-pane { position: sticky; top: 104px; padding: 0; overflow: hidden; min-height: 28rem; }
+.preview-pane iframe { display: block; width: 100%; height: min(75vh, 52rem); min-height: 28rem; border: 0; background: #fff; }
+.preview-empty { display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 28rem; padding: 32px 24px; text-align: center; }
+.preview-empty p { color: var(--ink-2); max-width: 24rem; }
+.preview-empty strong { overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .upload-flow { grid-template-columns: 1fr; }
+  .preview-pane { position: static; min-height: 0; order: 2; }
+  .preview-pane iframe, .preview-empty { min-height: 20rem; height: 60vh; }
+  .preview-empty { height: auto; }
+}
+@media (max-width: 767px) {
+  .upload-nav > [data-slot="button"] { flex: 1 1 auto; }
+}
