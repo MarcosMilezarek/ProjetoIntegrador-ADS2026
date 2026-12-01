@@ -22,8 +22,9 @@ export function checkDocumentFile(file: File): string | null {
  * O candidato e o RH veem o mesmo quadro; só o candidato recebe `onReplace` e pode trocar arquivos,
  * e só o RH recebe `onReview`: com ele, os enviados aparecem no fluxo de revisão (um por vez).
  */
-export function DocumentBoardView({ applicationId, reloadKey, onDownload, onReplace, onReview }: {
+export function DocumentBoardView({ applicationId, reloadKey, title, onDownload, onReplace, onReview }: {
   applicationId: string; reloadKey: string | number;
+  title?: string;
   onDownload: (doc: CandidateDocument) => Promise<void>;
   onReplace?: (typeCode: string, file: File) => Promise<string | null>;
   onReview?: ReviewDocument;
@@ -46,25 +47,32 @@ export function DocumentBoardView({ applicationId, reloadKey, onDownload, onRepl
   });
   if (error && !board) return <div className="lineup"><Empty title="Não foi possível carregar os documentos" text={error} /></div>;
   if (!board) return <div className="lineup"><p className="empty muted">Carregando documentos…</p></div>;
-  return <section className="lineup doc-group" aria-label={`Documentos de ${board.jobTitle}`}>
+  const allowedCodes = !board.readOnly && board.allowedTypes ? new Set(board.allowedTypes.map((type) => type.code)) : undefined;
+  return <section className="lineup doc-group" aria-label={title ?? `Documentos de ${board.jobTitle}`}>
     <div className="doc-group-head">
-      <strong>{board.jobTitle}</strong>
-      <Chip tone={board.sentRequired >= board.totalRequired ? 'green' : 'yellow'}>{board.sentRequired} de {board.totalRequired} obrigatórios enviados</Chip>
+      <strong>{title ?? board.jobTitle}</strong>
+      {board.readOnly ? <Chip tone="dashed">Somente consulta</Chip> : <Chip tone={board.sentRequired >= board.totalRequired ? 'green' : 'yellow'}>{board.sentRequired} de {board.totalRequired} obrigatórios enviados</Chip>}
     </div>
+    {error && <p className="doc-none" role="alert">{error}</p>}
     <h3 className="doc-subhead">Enviados <span>{board.sent.length}</span></h3>
     {board.sent.length === 0
       ? <p className="doc-none">Nenhum documento enviado ainda.</p>
-      : review
-        ? <DocumentReview documents={board.sent} onDownload={onDownload} onReview={review} />
-        : board.sent.map((doc) => <DocumentRow key={doc.id} doc={doc} onDownload={onDownload} onReplace={onReplace} />)}
-    <h3 className="doc-subhead">Pendentes <span>{board.pending.length}</span></h3>
-    {board.pending.length > 0
-      ? board.pending.map((item) => <div className="doc-row" key={item.code}>
-          <span className="doc-icon"><FileText /></span>
-          <div><strong>{item.name}</strong>{item.condition && <small>{item.condition}</small>}</div>
-          <div className="doc-side">{item.condition && <Chip tone="yellow">Condicional</Chip>}</div>
-        </div>)
-      : <p className="doc-none">Nenhum documento pendente.</p>}
+      : review && !board.readOnly
+        ? <DocumentReview documents={board.sent} allowedCodes={allowedCodes} onDownload={onDownload} onReview={review} />
+        : board.sent.map((doc) => {
+            const outsideChecklist = !!doc.typeCode && allowedCodes?.has(doc.typeCode) === false;
+            return <DocumentRow key={doc.id} doc={doc} onDownload={onDownload} onReplace={outsideChecklist || board.readOnly ? undefined : onReplace} outsideChecklist={outsideChecklist} />;
+          })}
+    {!board.readOnly && <>
+      <h3 className="doc-subhead">Pendentes <span>{board.pending.length}</span></h3>
+      {board.pending.length > 0
+        ? board.pending.map((item) => <div className="doc-row" key={item.code}>
+            <span className="doc-icon"><FileText /></span>
+            <div><strong>{item.name}</strong>{item.condition && <small>{item.condition}</small>}</div>
+            <div className="doc-side">{item.condition && <Chip tone="yellow">Condicional</Chip>}</div>
+          </div>)
+        : <p className="doc-none">Nenhum documento pendente.</p>}
+    </>}
   </section>;
 }
 
@@ -77,8 +85,9 @@ export type ReviewDocument = (doc: CandidateDocument, approve: boolean) => Promi
  * 2. ao zerar a fila, a lista do que já foi decidido, com seleção manual para alterar a decisão.
  * Não há rota para devolver um documento a "pendente": quem muda de ideia aprova ou recusa de novo.
  */
-export function DocumentReview({ documents, onDownload, onReview }: {
+function DocumentReview({ documents, allowedCodes, onDownload, onReview }: {
   documents: CandidateDocument[];
+  allowedCodes?: Set<string>;
   onDownload: (doc: CandidateDocument) => Promise<void>;
   onReview: ReviewDocument;
 }) {
@@ -94,6 +103,10 @@ export function DocumentReview({ documents, onDownload, onReview }: {
   const refused = documents.filter((doc) => doc.status === 'recusado');
   const decided = documents.length - pending.length;
   const chosen = approved.filter((doc) => selected.includes(doc.id));
+  const fileDetails = (doc: CandidateDocument) => {
+    const outsideChecklist = doc.typeCode === null || allowedCodes?.has(doc.typeCode) === false;
+    return `${doc.format.toUpperCase()} · ${formatBytes(doc.sizeBytes)} · enviado em ${formatDate(doc.sentAt)}${outsideChecklist ? ' · Fora da lista atual' : ''}`;
+  };
 
   const decide = async (doc: CandidateDocument, approve: boolean) => {
     setBusy(approve ? 'approve' : 'refuse');
@@ -119,7 +132,7 @@ export function DocumentReview({ documents, onDownload, onReview }: {
           </div>
           <div className="review-current">
             <span className="doc-icon"><FileText /></span>
-            <div><strong>{current.type}</strong><small>{current.jobTitle} · {current.format.toUpperCase()} · {formatBytes(current.sizeBytes)} · enviado em {formatDate(current.sentAt)}</small></div>
+            <div><strong>{current.type}</strong><small>{fileDetails(current)}</small></div>
             <Button variant="outline" disabled={busy !== null} onClick={() => void download(current)}><Download />{busy === 'download' ? 'Baixando…' : 'Baixar para conferir'}</Button>
           </div>
           <div className="review-actions">
@@ -135,7 +148,7 @@ export function DocumentReview({ documents, onDownload, onReview }: {
       <h4 className="doc-subhead">Aprovados <span>{approved.length}</span></h4>
       {approved.map((doc) => <div className="review-item" key={doc.id}>
         <label className="review-check"><Checkbox checked={selected.includes(doc.id)} disabled={busy !== null} onCheckedChange={(value) => toggle(doc.id, value === true)} aria-label={`Selecionar ${doc.type}`} />
-          <span><strong>{doc.type}</strong><small>{doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)} · enviado em {formatDate(doc.sentAt)}</small></span>
+          <span><strong>{doc.type}</strong><small>{fileDetails(doc)}</small></span>
         </label>
         <Chip tone={documentTone[doc.status]}>{documentStatus[doc.status]}</Chip>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void download(doc)}><Download />Baixar<span className="sr-only"> {doc.type}</span></Button>
@@ -149,16 +162,20 @@ export function DocumentReview({ documents, onDownload, onReview }: {
     {refused.length > 0 && <section className="review-list" aria-label="Documentos recusados">
       <h4 className="doc-subhead">Recusados <span>{refused.length}</span></h4>
       {refused.map((doc) => <div className="review-item" key={doc.id}>
-        <span className="review-check"><span><strong>{doc.type}</strong><small>Aguardando uma nova versão do candidato · {doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)}</small></span></span>
+        <span className="review-check"><span><strong>{doc.type}</strong><small>{fileDetails(doc)}</small></span></span>
         <Chip tone={documentTone[doc.status]}>{documentStatus[doc.status]}</Chip>
-        <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void decide(doc, true)}><Check />Aprovar<span className="sr-only"> {doc.type}</span></Button>
+        <div className="review-actions">
+          <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void download(doc)}><Download />Baixar<span className="sr-only"> {doc.type}</span></Button>
+          <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void decide(doc, true)}><Check />Aprovar<span className="sr-only"> {doc.type}</span></Button>
+        </div>
       </div>)}
     </section>}
   </div>;
 }
 
-export function DocumentRow({ doc, onDownload, onReplace }: {
+export function DocumentRow({ doc, onDownload, onReplace, outsideChecklist }: {
   doc: CandidateDocument; onDownload: (doc: CandidateDocument) => Promise<void>;
+  outsideChecklist?: boolean;
   /** Só aparece em envios com tipo da lista: trocar o arquivo é reenviar o mesmo tipo. */
   onReplace?: (typeCode: string, file: File) => Promise<string | null>;
 }) {
@@ -180,6 +197,7 @@ export function DocumentRow({ doc, onDownload, onReplace }: {
     <div className="doc-side">
       <Chip tone={documentTone[doc.status]}>{documentStatus[doc.status]}</Chip>
       {doc.typeCode === null && <Chip tone="dashed">tipo antigo</Chip>}
+      {outsideChecklist && <Chip tone="dashed">Fora da lista atual</Chip>}
       {onReplace && doc.typeCode && <>
         <input ref={fileInput} type="file" accept=".pdf,.docx" hidden aria-label={`Novo arquivo de ${doc.type}`} onChange={replace} />
         <Button variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()}><Upload />{busy === 'replace' ? 'Enviando…' : 'Substituir'}<span className="sr-only"> {doc.type}</span></Button>

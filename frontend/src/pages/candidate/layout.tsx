@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react';
-import { Bell, BriefcaseBusiness, ClipboardList, FileText, LogOut } from 'lucide-react';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Bell, BriefcaseBusiness, ClipboardList, FileText } from 'lucide-react';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import type { NotificationItem } from '@/types/domain';
 import type { LoginResponse } from '@/types/auth';
 import type { CandidateView } from '@/lib/routes';
 import { Glow, Notifications, Brand } from '@/components/common';
-import { ThemeMenu } from '@/components/theme';
-import { initials, firstName } from '@/lib/helpers';
+import { ProfileMenu } from '@/components/profile-menu';
 
 const candidateNav: { view: CandidateView; label: string; icon: typeof Bell; match: CandidateView[] }[] = [
   { view: 'jobs', label: 'Vagas', icon: BriefcaseBusiness, match: ['jobs', 'detail', 'success'] },
@@ -23,18 +22,9 @@ export function CandidateLayout({ active, children, onNavigate, onExit, user, no
       <nav className="topnav" aria-label="Navegação principal">{links}</nav>
       <div className="topbar-actions">
         <Notifications items={notifications} onRead={onReadNotifications} onReadOne={onReadNotification} />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><button type="button" className="profile-trigger" aria-label="Conta e preferências"><span><strong>{firstName(user.nome)}</strong><small>Candidato</small></span><span className="initials">{initials(user.nome)}</span></button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-60">
-            <DropdownMenuLabel><strong className="block">{user.nome}</strong><span className="block font-normal text-muted-foreground">{user.email}</span></DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onNavigate('resume')}><FileText />Meu currículo</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <ThemeMenu />
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onExit}><LogOut />Sair</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ProfileMenu name={user.nome} roleLabel="Candidato" email={user.email} onExit={onExit}>
+          <DropdownMenuItem onClick={() => onNavigate('resume')}><FileText />Meu currículo</DropdownMenuItem>
+        </ProfileMenu>
       </div>
     </header>
     {children}

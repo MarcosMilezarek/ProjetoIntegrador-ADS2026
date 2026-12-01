@@ -9,7 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { portalService } from '@/services/portal-service';
 import type { StaffUser, StaffUserInput } from '@/types/domain';
 import type { StatusUsuario } from '@/types/auth';
-import { ConfirmDialog, Field, PasswordInput, FormError, Chip, Empty } from '@/components/common';
+import { Field, PasswordInput, FormError, Chip, Empty } from '@/components/common';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import type { Notice } from '@/components/common';
 import { userStatus, userTone, staffRoles } from '@/lib/status';
 import { initials, messageOf } from '@/lib/helpers';
@@ -38,12 +39,9 @@ export function SettingsPage({ currentUserId, onNotice }: { currentUserId: strin
     } catch (error) { onNotice({ tone: 'error', text: messageOf(error, 'Não foi possível alterar o usuário. Tente novamente.') }); }
   };
   const remove = async (user: StaffUser) => {
-    try {
-      await portalService.deleteUser(user.id);
-      onNotice({ tone: 'ok', text: `${user.name} foi excluído.` });
-      await load();
-    } catch (error) { onNotice({ tone: 'error', text: messageOf(error, 'Não foi possível excluir o usuário. Tente novamente.') }); }
-    setDeleting(null);
+    await portalService.deleteUser(user.id);
+    setUsers((items) => items && items.filter((item) => item.id !== user.id));
+    onNotice({ tone: 'ok', text: `O cadastro de ${user.name} foi excluído.` });
   };
   return <section className="hr-page">
     <div className="page-head"><div><h1 className="display">Configurações</h1><p>Quem acessa o painel do RH e o que cada pessoa pode fazer.</p></div><Button size="lg" onClick={() => setEditor(null)}><Plus />Novo usuário</Button></div>
@@ -61,7 +59,7 @@ export function SettingsPage({ currentUserId, onNotice }: { currentUserId: strin
               <DropdownMenuItem onClick={() => setEditor(user)}><Pencil />Editar usuário</DropdownMenuItem>
               <DropdownMenuItem disabled={self} onClick={() => void toggleBlock(user)}><Ban />{user.status === 'bloqueado' ? 'Desbloquear' : 'Bloquear'}</DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" disabled={self} onClick={() => setDeleting(user)}><Trash2 />Excluir usuário</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" disabled={self} aria-haspopup="dialog" onClick={() => setDeleting(user)}><Trash2 />Excluir usuário</DropdownMenuItem>
             </DropdownMenuContent></DropdownMenu></td>
           </tr>;
         })}</tbody>
@@ -71,7 +69,14 @@ export function SettingsPage({ currentUserId, onNotice }: { currentUserId: strin
       {!users && !loadError && <p className="empty muted">Carregando usuários…</p>}
     </div>
     {editor !== undefined && <UserDialog user={editor ?? undefined} self={editor?.id === currentUserId} onClose={() => setEditor(undefined)} onSave={save} />}
-    {deleting && <ConfirmDialog title="Excluir usuário?" text={`${deleting.name} perde o acesso e o cadastro é removido. Quem já tem vagas ou candidaturas não pode ser excluído: nesse caso, bloqueie o acesso.`} confirm="Excluir usuário" busyLabel="Excluindo…" onCancel={() => setDeleting(null)} onConfirm={() => remove(deleting)} />}
+    {deleting && <ConfirmDialog onClose={() => setDeleting(null)} action={{
+      title: 'Excluir usuário?',
+      text: `O cadastro de ${deleting.name} será removido e a conta perderá o acesso. Contas com vagas ou candidaturas vinculadas só podem ser bloqueadas.`,
+      confirm: 'Excluir usuário',
+      busyLabel: 'Excluindo usuário…',
+      destructive: true,
+      onConfirm: () => remove(deleting),
+    }} />}
   </section>;
 }
 

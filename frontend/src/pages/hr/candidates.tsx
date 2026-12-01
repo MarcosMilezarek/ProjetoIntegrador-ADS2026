@@ -7,16 +7,25 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { portalService } from '@/services/portal-service';
-import { formatDate, formatDateTime } from '@/lib/utils';
+import { formatBRL, formatDate, formatDateTime } from '@/lib/utils';
 import type { AnaliseCandidatura, ApplicationStatus, Candidate, CandidateDocument, CandidateProfile, DocumentType, Job } from '@/types/domain';
-import { appStatus, appTone } from '@/lib/status';
+import { appStatus, appTone, isApplicationInProgress } from '@/lib/status';
 import { sexoOptions } from '@/pages/candidate/resume';
 import { formatBytes, nowInBrasilia, saveBlob, initials, messageOf } from '@/lib/helpers';
 import { DocumentBoardView } from '@/components/documents';
 import type { ReviewDocument } from '@/components/documents';
-import { ConfirmDialog, Field, FormError, Chip, Empty } from '@/components/common';
+import { Field, FormError, Chip, Empty } from '@/components/common';
+import type { Notice } from '@/components/common';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type ScheduleProblem = { field: boolean; message: string } | null;
+type CandidateDecision = 'approve' | 'reject' | 'hire';
+
+const decisions = {
+  approve: { title: 'Aprovar candidato?', confirm: 'Aprovar candidato', busyLabel: 'Aprovando candidato…', consequence: 'A candidatura passa para Aprovado e a pessoa poderá enviar os documentos de contratação.' },
+  reject: { title: 'Não selecionar candidato?', confirm: 'Não selecionar', busyLabel: 'Salvando decisão…', consequence: 'A pessoa verá a candidatura como “Não selecionado”.' },
+  hire: { title: 'Contratar candidato?', confirm: 'Contratar', busyLabel: 'Contratando…', consequence: 'A pessoa passa para a lista de funcionários e sai da lista de candidatos desta vaga.' },
+};
 
 /**
  * Por que o botão Contratar está desabilitado, ou null quando pode contratar: a candidatura está aprovada e todo tipo
@@ -30,30 +39,38 @@ function hireBlock(candidate: Candidate, types: DocumentType[] | null, documents
   return missing === 1 ? 'Falta 1 documento obrigatório aprovado.' : `Faltam ${missing} documentos obrigatórios aprovados.`;
 }
 
-export function HrCandidatesPage({ job, jobs, documents, reloadKey, onSelectJob, onBack, onUpdate, onSchedule, onDownload, onReview, onHire }: {
+export function HrCandidatesPage({ job, jobs, documents, reloadKey, onSelectJob, onBack, onUpdate, onSchedule, onDownload, onReview, onHire, onNotice }: {
   job: Job; jobs: Job[];
   /** Documentos das vagas do RH (GET /documentos): servem à regra do botão Contratar. */
   documents: CandidateDocument[];
   /** Sobe quando chega uma notificação: a lista de inscritos e os quadros abertos recarregam. */
   reloadKey: number;
   onSelectJob: (id: string) => void; onBack: () => void;
-  onUpdate: (id: string, status: ApplicationStatus) => Promise<boolean>;
+  onUpdate: (id: string, status: ApplicationStatus) => Promise<void>;
   onSchedule: (applicationId: string, dateTime: string) => Promise<ScheduleProblem>;
   onDownload: (doc: CandidateDocument) => Promise<void>;
   onReview: ReviewDocument;
-  onHire: (applicationId: string) => Promise<boolean>;
+  onHire: (applicationId: string) => Promise<void>;
+  onNotice: (notice: Notice) => void;
 }) {
   const [candidates, setCandidates] = useState<Candidate[] | null>(null); const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('all');
-  const [rejecting, setRejecting] = useState<Candidate | null>(null);
-  const [hiring, setHiring] = useState<Candidate | null>(null);
+  const [decision, setDecision] = useState<{ candidate: Candidate; kind: CandidateDecision; jobTitle: string } | null>(null);
   const [viewing, setViewing] = useState<Candidate | null>(null);
   const [scheduling, setScheduling] = useState<Candidate | null>(null);
   const [documentsOf, setDocumentsOf] = useState<Candidate | null>(null);
   const [analysisOf, setAnalysisOf] = useState<Candidate | null>(null);
   // Tipos de documento exigidos: sem eles (ainda ou por falha) o Contratar fica desabilitado.
-  const [types, setTypes] = useState<DocumentType[] | null>(null);
-  useEffect(() => { portalService.getDocumentTypes().then(setTypes).catch(() => undefined); }, []);
+  const [jobTypes, setJobTypes] = useState<{ contract: Job['contract']; types: DocumentType[] } | null>(null);
+  const contract = job.contract;
+  const types = jobTypes && jobTypes.contract === contract ? jobTypes.types : null;
+  useEffect(() => {
+    let current = true;
+    portalService.getDocumentTypes(contract)
+      .then((types) => { if (current) setJobTypes({ contract, types }); })
+      .catch(() => { if (current) setJobTypes(null); });
+    return () => { current = false; };
+  }, [contract]);
   // Cada carregamento leva um número: só o mais recente grava, para uma resposta atrasada (outra vaga, outra notificação) não sobrescrever a atual.
   const latestLoad = useRef(0);
   const load = () => {
@@ -65,12 +82,26 @@ export function HrCandidatesPage({ job, jobs, documents, reloadKey, onSelectJob,
   useEffect(() => { setCandidates(null); setLoadError(null); void load(); }, [job.id]);
   useEffect(() => { if (reloadKey > 0) void load(); }, [reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const retry = () => { setLoadError(null); void load(); };
-  const update = async (id: string, next: ApplicationStatus) => { if (await onUpdate(id, next)) void load(); };
-  const filtered = (candidates ?? []).filter((candidate) => candidate.name.toLowerCase().includes(query.trim().toLowerCase()) && (status === 'all' || candidate.status === status));
+  const update = async (id: string, next: ApplicationStatus) => { await onUpdate(id, next); void load(); };
+  const moveToReview = (id: string) => {
+    void update(id, 'reviewing').catch((error) => onNotice({ tone: 'error', text: messageOf(error, 'Não foi possível mover o candidato para análise.') }));
+  };
+  const decide = async () => {
+    if (!decision) return;
+    const id = decision.candidate.applicationId;
+    if (decision.kind === 'hire') {
+      await onHire(id);
+      setCandidates((items) => items && items.filter((item) => item.applicationId !== id));
+    } else {
+      await update(id, decision.kind === 'approve' ? 'approved' : 'rejected');
+    }
+  };
+  const activeCount = candidates?.filter((candidate) => isApplicationInProgress(candidate.status)).length;
+  const filtered = (candidates ?? []).filter((candidate) => (candidate.name ?? '').toLowerCase().includes(query.trim().toLowerCase()) && (status === 'all' || candidate.status === status));
   return <section className="hr-page">
     <button type="button" className="back-link" onClick={onBack}><ChevronLeft />Vagas</button>
     <div className="page-head">
-      <div><h1 className="display">Candidatos</h1><p>{candidates === null ? (loadError ? 'Inscritos indisponíveis.' : 'Carregando inscritos…') : `${candidates.length} ${candidates.length === 1 ? 'inscrito' : 'inscritos'} · publicada em ${formatDate(job.publishedAt)}`}</p></div>
+      <div><h1 className="display">Candidatos</h1><p>{candidates === null ? (loadError ? 'Inscritos indisponíveis.' : 'Carregando inscritos…') : `${activeCount} ${activeCount === 1 ? 'candidatura' : 'candidaturas'} em andamento · publicada em ${formatDate(job.publishedAt)}`}{job.salary != null && <> · Salário de {formatBRL(job.salary)}</>}</p></div>
       <Select value={job.id} onValueChange={onSelectJob}><SelectTrigger className="job-picker" aria-label="Vaga"><SelectValue /></SelectTrigger><SelectContent>{jobs.filter((item) => item.status !== 'encerrada' || item.id === job.id).map((item) => <SelectItem key={item.id} value={item.id}>{item.title}</SelectItem>)}</SelectContent></Select>
     </div>
     <div className="toolbar">
@@ -81,11 +112,17 @@ export function HrCandidatesPage({ job, jobs, documents, reloadKey, onSelectJob,
       {filtered.length > 0 && <table className="sheet-table plain">
         <thead><tr><th>Candidato</th><th>Inscrição</th><th>Aderência</th><th>Etapa</th><th><span className="sr-only">Ações</span></th></tr></thead>
         <tbody>{filtered.map((candidate) => <tr key={candidate.applicationId}>
-          <td className="lead-cell"><div className="person"><span className="initials">{initials(candidate.name)}</span><span><strong>{candidate.name}</strong><small>{candidate.email}</small></span></div></td>
+          <td className="lead-cell"><div className="person">
+            <span className="initials" aria-hidden="true">{initials(candidate.name ?? '')}</span>
+            <span className="candidate-identity">
+              <strong>{candidate.name?.trim() || 'Nome não informado'}</strong>
+              <small><span className="sr-only">E-mail: </span><CandidateEmail email={candidate.email} /></small>
+            </span>
+          </div></td>
           <td data-label="Inscrição" className="tabular">{formatDate(candidate.submittedAt)}</td>
           <td data-label="Aderência">{adherenceLabel(candidate.analise)}</td>
           <td><Chip tone={appTone[candidate.status]}>{appStatus[candidate.status]}</Chip>{candidate.status === 'interview' && candidate.interviewAt && <small>Entrevista em {formatDateTime(candidate.interviewAt)}</small>}</td>
-          <td className="actions-cell"><CandidateMenu candidate={candidate} hireBlock={hireBlock(candidate, types, documents)} onUpdate={update} onReject={setRejecting} onHire={setHiring} onResume={setViewing} onSchedule={setScheduling} onDocuments={setDocumentsOf} onAnalysis={setAnalysisOf} /></td>
+          <td className="actions-cell"><CandidateMenu candidate={candidate} hireBlock={hireBlock(candidate, types, documents)} onMoveToReview={moveToReview} onDecision={(kind) => setDecision({ kind, candidate, jobTitle: job.title })} onResume={setViewing} onSchedule={setScheduling} onDocuments={setDocumentsOf} onAnalysis={setAnalysisOf} /></td>
         </tr>)}</tbody>
       </table>}
       {candidates !== null && filtered.length === 0 && (candidates.length === 0
@@ -98,23 +135,29 @@ export function HrCandidatesPage({ job, jobs, documents, reloadKey, onSelectJob,
     {documentsOf && <CandidateDocumentsDialog candidate={documentsOf} reloadKey={reloadKey} onDownload={onDownload} onReview={onReview} onClose={() => setDocumentsOf(null)} />}
     {analysisOf && <AnalysisDialog candidate={analysisOf} onClose={() => setAnalysisOf(null)} />}
     {scheduling && <InterviewDialog candidate={scheduling} onClose={() => setScheduling(null)} onSave={async (dateTime) => { const problem = await onSchedule(scheduling.applicationId, dateTime); if (!problem) void load(); return problem; }} />}
-    {hiring && <ConfirmDialog title="Contratar candidato?" text={`${hiring.name} passa a constar em Funcionários e sai da lista de candidatos desta vaga.`} confirm="Contratar" busyLabel="Contratando…" destructive={false} onCancel={() => setHiring(null)} onConfirm={async () => { const hired = hiring; if (await onHire(hired.applicationId)) setCandidates((items) => items && items.filter((item) => item.applicationId !== hired.applicationId)); setHiring(null); }} />}
-    {rejecting && <ConfirmDialog title="Não selecionar candidato?" text={`${rejecting.name} verá a candidatura como “Não selecionado” nesta vaga.`} confirm="Não selecionar" busyLabel="Salvando…" onCancel={() => setRejecting(null)} onConfirm={async () => { await update(rejecting.applicationId, 'rejected'); setRejecting(null); }} />}
+    {decision && <ConfirmDialog onClose={() => setDecision(null)} action={{
+      ...decisions[decision.kind],
+      text: `${decision.candidate.name} concorre à vaga “${decision.jobTitle}”. ${decisions[decision.kind].consequence}`,
+      destructive: decision.kind === 'reject',
+      onConfirm: decide,
+    }} />}
   </section>;
 }
 
-function CandidateMenu({ candidate, hireBlock, onUpdate, onReject, onHire, onResume, onSchedule, onDocuments, onAnalysis }: { candidate: Candidate; hireBlock: string | null; onUpdate: (id: string, status: ApplicationStatus) => void; onReject: (candidate: Candidate) => void; onHire: (candidate: Candidate) => void; onResume: (candidate: Candidate) => void; onSchedule: (candidate: Candidate) => void; onDocuments: (candidate: Candidate) => void; onAnalysis: (candidate: Candidate) => void }) {
+function CandidateMenu({ candidate, hireBlock, onMoveToReview, onDecision, onResume, onSchedule, onDocuments, onAnalysis }: { candidate: Candidate; hireBlock: string | null; onMoveToReview: (id: string) => void; onDecision: (kind: CandidateDecision) => void; onResume: (candidate: Candidate) => void; onSchedule: (candidate: Candidate) => void; onDocuments: (candidate: Candidate) => void; onAnalysis: (candidate: Candidate) => void }) {
   return <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Ações para ${candidate.name}`}><MoreHorizontal /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-56">
     <DropdownMenuItem onClick={() => onResume(candidate)}><FileText />Ver currículo</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onAnalysis(candidate)}><Sparkles />Ver análise</DropdownMenuItem>
     <DropdownMenuItem onClick={() => onDocuments(candidate)}><Inbox />Ver documentos</DropdownMenuItem>
-    <DropdownMenuSeparator />
-    <DropdownMenuItem disabled={candidate.status === 'reviewing'} onClick={() => onUpdate(candidate.applicationId, 'reviewing')}><ClipboardList />Mover para análise</DropdownMenuItem>
-    <DropdownMenuItem onClick={() => onSchedule(candidate)}><CalendarDays />{candidate.status === 'interview' ? 'Reagendar entrevista' : 'Chamar para entrevista'}</DropdownMenuItem>
-    <DropdownMenuItem disabled={candidate.status === 'approved'} onClick={() => onUpdate(candidate.applicationId, 'approved')}><Check />Aprovar candidato</DropdownMenuItem>
-    <DropdownMenuItem className="has-hint" disabled={hireBlock !== null} onClick={() => onHire(candidate)}><UserCheck /><span><span className="hint-title">Contratar candidato</span>{hireBlock && <small>{hireBlock}</small>}</span></DropdownMenuItem>
-    <DropdownMenuSeparator />
-    <DropdownMenuItem disabled={candidate.status === 'rejected'} variant="destructive" onClick={() => onReject(candidate)}><Ban />Não selecionar candidato</DropdownMenuItem>
+    {candidate.status !== 'cancelled' && <>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled={candidate.status === 'reviewing'} onClick={() => onMoveToReview(candidate.applicationId)}><ClipboardList />Mover para análise</DropdownMenuItem>
+      <DropdownMenuItem onClick={() => onSchedule(candidate)}><CalendarDays />{candidate.status === 'interview' ? 'Reagendar entrevista' : 'Chamar para entrevista'}</DropdownMenuItem>
+      <DropdownMenuItem disabled={candidate.status === 'approved'} aria-haspopup="dialog" onClick={() => onDecision('approve')}><Check />Aprovar candidato</DropdownMenuItem>
+      <DropdownMenuItem className="has-hint" disabled={hireBlock !== null} aria-haspopup="dialog" onClick={() => onDecision('hire')}><UserCheck /><span><span className="hint-title">Contratar candidato</span>{hireBlock && <small>{hireBlock}</small>}</span></DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled={candidate.status === 'rejected'} variant="destructive" aria-haspopup="dialog" onClick={() => onDecision('reject')}><Ban />Não selecionar candidato</DropdownMenuItem>
+    </>}
   </DropdownMenuContent></DropdownMenu>;
 }
 
@@ -170,8 +213,15 @@ function CandidateDocumentsDialog({ candidate, reloadKey, onDownload, onReview, 
   </DialogContent></Dialog>;
 }
 
+function CandidateEmail({ email }: { email: string }) {
+  const address = email?.trim();
+  if (!address) return <span className="muted">Não informado</span>;
+  const href = encodeURIComponent(address).replace(/%40/g, '@');
+  return <a className="candidate-contact-link" href={`mailto:${href}`}>{address}</a>;
+}
+
 /** Currículo do inscrito, somente leitura. O backend só libera para o RH da vaga e para o administrador. */
-function ResumeDialog({ candidate, onClose }: { candidate: Candidate; onClose: () => void }) {
+export function ResumeDialog({ candidate, onClose }: { candidate: Candidate; onClose: () => void }) {
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -184,20 +234,36 @@ function ResumeDialog({ candidate, onClose }: { candidate: Candidate; onClose: (
     setDownloading(false);
   };
   const period = (start: string, end: string, ongoing: string) => `${formatDate(start)} a ${end ? formatDate(end) : ongoing}`;
+  const phone = profile?.numeroContato?.trim();
+  const dialNumber = phone?.replace(/[().\s-]/g, '') ?? '';
+  const phoneHref = /^\+?\d+$/.test(dialNumber) ? `tel:${dialNumber}` : undefined;
+  const phoneStatus = profile ? 'Não informado' : error ? 'Indisponível' : 'Carregando…';
   const facts: [string, string][] = profile ? ([
-    ['Telefone', profile.numeroContato],
     ['LinkedIn', profile.perfilLinkedin],
     ['Idade', profile.idade != null ? `${profile.idade} anos` : ''],
     ['Sexo', sexoOptions.find((option) => option.value === profile.sexo)?.label ?? ''],
     ['Cidade', [profile.cidade, profile.uf].filter(Boolean).join(', ')],
   ] as [string, string][]).filter(([, value]) => value) : [];
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="job-dialog">
-    <DialogHeader><DialogTitle>{candidate.name}</DialogTitle><DialogDescription>{candidate.email} · currículo somente para leitura</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>Currículo</DialogTitle><DialogDescription>Somente para leitura.</DialogDescription></DialogHeader>
+    <div className="resume-view">
+      <section>
+        <h3>Contato</h3>
+        <dl className="resume-facts">
+          <dt>Nome</dt>
+          <dd>{candidate.name?.trim() || <span className="muted">Não informado</span>}</dd>
+          <dt>E-mail</dt>
+          <dd><CandidateEmail email={candidate.email} /></dd>
+          <dt>Telefone</dt>
+          <dd>{phoneHref ? <a className="candidate-contact-link" href={phoneHref}>{phone}</a> : phone || <span className="muted">{phoneStatus}</span>}</dd>
+        </dl>
+      </section>
+    </div>
     {error && <FormError title="Não foi possível abrir o currículo" text={error} />}
     {!error && !profile && <p className="empty muted">Carregando currículo…</p>}
     {profile && !profile.id && <Empty title="Currículo não encontrado" text="Esta pessoa ainda não preencheu o currículo." />}
     {profile?.id && <div className="resume-view">
-      {facts.length > 0 && <section><h3>Contato e dados pessoais</h3><dl className="resume-facts">{facts.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl></section>}
+      {facts.length > 0 && <section><h3>Dados pessoais</h3><dl className="resume-facts">{facts.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl></section>}
       {profile.resumo && <section><h3>Resumo profissional</h3><p>{profile.resumo}</p></section>}
       {profile.experiencias.length > 0 && <section><h3>Experiência profissional</h3>{profile.experiencias.map((item) => <div className="resume-item" key={item.uid}><strong>{item.cargo}</strong><small>{item.empresa} · {period(item.dataContratacao, item.trabalhoAtual ? '' : item.dataDemissao, 'atual')}</small>{item.descricaoAtividades && <p>{item.descricaoAtividades}</p>}</div>)}</section>}
       {profile.formacoes.length > 0 && <section><h3>Formação acadêmica</h3>{profile.formacoes.map((item) => <div className="resume-item" key={item.uid}><strong>{item.curso}</strong><small>{item.instituicao} · {period(item.dataInicio, item.dataTermino, 'em andamento')}</small></div>)}</section>}

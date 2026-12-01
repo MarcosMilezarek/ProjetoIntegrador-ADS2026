@@ -3,6 +3,10 @@ import type { StatusUsuario } from '@/types/auth';
 
 export type Tone = 'green' | 'yellow' | 'red' | 'outline' | 'dashed' | undefined;
 
+export function isApplicationInProgress(status: ApplicationStatus) {
+  return status === 'applied' || status === 'reviewing' || status === 'interview' || status === 'approved';
+}
+
 export const appStatus: Record<ApplicationStatus, string> = { applied: 'Inscrito', reviewing: 'Em análise', interview: 'Entrevista', approved: 'Aprovado', rejected: 'Não selecionado', hired: 'Contratado', cancelled: 'Cancelado' };
 
 export const appTone: Record<ApplicationStatus, Tone> = { applied: undefined, reviewing: 'yellow', interview: 'outline', approved: 'green', rejected: 'red', hired: 'green', cancelled: 'dashed' };

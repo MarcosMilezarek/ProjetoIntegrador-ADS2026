@@ -14,6 +14,12 @@ export function formatDate(iso?: string): string {
   return `${d}/${m}/${y}`;
 }
 
+const brlFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
+export function formatBRL(value: number): string {
+  return brlFormat.format(value);
+}
+
 const dateTimeFormat = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 
 /** Mostra um instante ISO (ex.: "2026-10-20T18:00:00Z") no horário de Brasília. */

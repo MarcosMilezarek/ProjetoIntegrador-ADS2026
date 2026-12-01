@@ -22,10 +22,12 @@ export function DocumentsPage({ applications, reloadKey, onBack, onUpload, onDow
 }) {
   // O backend só aceita documentos em candidaturas aprovadas ou contratadas.
   const eligible = applications.filter((app) => app.status === 'approved' || app.status === 'hired');
+  const available = [...eligible, ...applications.filter((app) => app.status === 'cancelled')];
   // Sobe a cada envio aceito: os quadros recarregam e o item passa de pendente para enviado.
   const [version, setVersion] = useState(0);
-  const [applicationId, setApplicationId] = useState(eligible[0]?.id ?? '');
-  const selected = eligible.find((app) => app.id === applicationId) ?? eligible[0];
+  const [applicationId, setApplicationId] = useState(available[0]?.id ?? '');
+  const selected = available.find((app) => app.id === applicationId) ?? available[0];
+  const readOnly = selected?.status === 'cancelled';
   const upload: UploadDocument = async (id, typeCode, file) => {
     const problem = await onUpload(id, typeCode, file);
     if (!problem) setVersion((current) => current + 1);
@@ -34,15 +36,15 @@ export function DocumentsPage({ applications, reloadKey, onBack, onUpload, onDow
   const board = selected ? `${version}.${reloadKey}` : '';
   return <main className="page">
     <button type="button" className="back-link" onClick={onBack}><ChevronLeft />Candidaturas</button>
-    <div className="page-head"><div><h1 className="display">Documentos</h1><p>Envie os documentos de contratação, um de cada vez, e confira tudo antes de enviar.</p></div>
-      {eligible.length > 1 && <Select value={selected?.id} onValueChange={setApplicationId}><SelectTrigger className="job-picker" aria-label="Vaga"><SelectValue /></SelectTrigger><SelectContent>{eligible.map((app) => <SelectItem key={app.id} value={app.id}>{app.jobTitle}</SelectItem>)}</SelectContent></Select>}
+    <div className="page-head"><div><h1 className="display">Documentos</h1><p>{readOnly ? 'Consulte os documentos enviados nesta candidatura cancelada.' : 'Envie os documentos de contratação, um de cada vez, e confira tudo antes de enviar.'}</p></div>
+      {available.length > 1 && <Select value={selected?.id} onValueChange={setApplicationId}><SelectTrigger className="job-picker" aria-label="Vaga"><SelectValue /></SelectTrigger><SelectContent>{available.map((app) => <SelectItem key={app.id} value={app.id}>{app.jobTitle}{app.status === 'cancelled' ? ' · Cancelada' : ''}</SelectItem>)}</SelectContent></Select>}
     </div>
     {!selected
       ? <div className="lineup"><Empty title="Documentos ainda não liberados" text="Os documentos de contratação são liberados quando você for aprovado em uma vaga. Acompanhe suas candidaturas para saber quando isso acontecer." /></div>
       : <>
-          <UploadFlow key={selected.id} application={selected} reloadKey={board} onUpload={upload} />
+          {!readOnly && <UploadFlow key={selected.id} application={selected} reloadKey={board} onUpload={upload} />}
           <h2 className="steps-title">Situação dos documentos</h2>
-          <div className="stack"><DocumentBoardView applicationId={selected.id} reloadKey={board} onDownload={onDownload} onReplace={(typeCode, file) => upload(selected.id, typeCode, file)} /></div>
+          <div className="stack"><DocumentBoardView applicationId={selected.id} reloadKey={board} onDownload={onDownload} onReplace={readOnly ? undefined : (typeCode, file) => upload(selected.id, typeCode, file)} /></div>
         </>}
   </main>;
 }
@@ -71,13 +73,30 @@ function UploadFlow({ application, reloadKey, onUpload }: { application: Applica
     return () => { current = false; };
   }, [application.id, reloadKey]);
 
-  const slots = useMemo<Slot[]>(() => board ? [
-    ...board.sent.filter((doc) => doc.status === 'recusado' && doc.typeCode).map((doc) => ({ code: doc.typeCode as string, name: doc.type, required: true, note: 'O RH não aceitou o envio anterior. Envie uma nova versão.' })),
-    ...board.pending.map((item) => ({ code: item.code, name: item.name, required: !item.condition, note: item.condition ?? undefined })),
-  ] : [], [board]);
+  const slots = useMemo<Slot[]>(() => {
+    if (!board) return [];
+    const allowed = board.allowedTypes && new Map(board.allowedTypes.map((type) => [type.code, type]));
+    const refused: Slot[] = [];
+    for (const doc of board.sent) {
+      if (doc.status !== 'recusado' || !doc.typeCode) continue;
+      const type = allowed?.get(doc.typeCode);
+      if (allowed && !type) continue;
+      refused.push({
+        code: doc.typeCode,
+        name: doc.type,
+        required: type?.required ?? true,
+        note: 'O RH não aceitou o envio anterior. Envie uma nova versão.',
+      });
+    }
+    return [
+      ...refused,
+      ...board.pending.map((item) => ({ code: item.code, name: item.name, required: item.required, note: item.condition ?? undefined })),
+    ];
+  }, [board]);
 
   if (loadError && !board) return <div className="lineup"><Empty title="Não foi possível carregar os documentos" text={loadError} /></div>;
   if (!board) return <div className="lineup"><p className="empty muted">Carregando documentos…</p></div>;
+  if (board.readOnly) return <div className="lineup"><p className="empty muted">Esta candidatura foi cancelada.</p></div>;
   if (slots.length === 0) return <div className="lineup"><Empty title="Todos os documentos foram enviados" text="Não há nada pendente. Acompanhe abaixo a análise do RH." /></div>;
 
   const step = Math.min(index, slots.length - 1);

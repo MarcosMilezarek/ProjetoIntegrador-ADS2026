@@ -14,8 +14,10 @@ let themePref: ThemePref = (() => { try { const saved = localStorage.getItem(the
 
 function applyTheme() {
   const dark = themePref === 'dark' || (themePref === 'system' && darkQuery.matches);
-  document.documentElement.classList.toggle('dark', dark);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#06100b' : '#ffffff');
+  const root = document.documentElement;
+  root.classList.toggle('dark', dark);
+  const background = getComputedStyle(root).getPropertyValue('--ground').trim();
+  if (background) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
 }
 
 function setThemePref(next: ThemePref) {

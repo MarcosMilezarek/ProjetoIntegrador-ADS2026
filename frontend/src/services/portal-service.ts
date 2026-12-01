@@ -18,6 +18,7 @@ import type {
   StaffUserInput,
 } from '@/types/domain';
 import { ApiError } from '@/lib/api-client';
+import { isApplicationInProgress } from '@/lib/status';
 import { emptyProfile, restPortalService } from '@/services/rest-portal-service';
 
 const today = '21/08/2026';
@@ -56,7 +57,7 @@ const seedApplications: Application[] = [
   { id: 'app-hr', jobId: 'job-hr', jobTitle: 'Analista de Recursos Humanos', jobStatus: 'aberta', candidateId: candidateIdentity.id, submittedAt: '28/07/2026', status: 'approved' },
 ];
 
-/** Mesma lista fechada que o backend entrega em GET /documentos/tipos. */
+/** Lista de demonstração do modo mock. A validação por regime é exercitada na API real. */
 const seedDocumentTypes: DocumentType[] = [
   { code: 'rg', name: 'RG', required: true, condition: null },
   { code: 'cpf', name: 'CPF', required: true, condition: null },
@@ -91,6 +92,8 @@ const seedNotifications: NotificationItem[] = [
 type Store = { jobs: Job[]; profile: CandidateProfile; applications: Application[]; documents: CandidateDocument[]; notifications: NotificationItem[]; users: StaffUser[]; employees: Employee[] };
 // v4: documentos com status, notificações com tipo e lista de funcionários.
 const storeKey = 'vagas-plus-mock-db-v5';
+// Os bytes do PDF de demonstração ficam só na sessão para não exceder a cota do localStorage.
+let mockResumeFile: { id: string; file: File } | undefined;
 
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function getStore(): Store {
@@ -110,16 +113,19 @@ export interface PortalService {
   getProfile(usuarioId: string): Promise<CandidateProfile>;
   updateProfile(profile: CandidateProfile): Promise<CandidateProfile>;
   uploadResumeFile(curriculoId: string, file: File): Promise<CandidateProfile>;
-  downloadResumeFile(curriculoId: string): Promise<Blob>;
+  removeResumeFile(curriculoId: string): Promise<CandidateProfile>;
+  downloadResumeFile(curriculoId: string, signal?: AbortSignal): Promise<Blob>;
   getApplications(): Promise<Application[]>;
+  cancelApplication(id: string, status: ApplicationStatus): Promise<Application>;
   apply(jobId: string): Promise<Application>;
   getCandidates(jobId: string): Promise<Candidate[]>;
+  getCandidatesForDocuments(jobId: string): Promise<Candidate[]>;
   updateApplicationStatus(id: string, status: ApplicationStatus): Promise<Application>;
   getDocuments(): Promise<CandidateDocument[]>;
   /** `typeCode` é o código da lista de tipos; reenviar o mesmo tipo substitui o arquivo anterior. */
   uploadDocument(applicationId: string, typeCode: string, file: File): Promise<CandidateDocument>;
   downloadDocument(id: string): Promise<Blob>;
-  getDocumentTypes(): Promise<DocumentType[]>;
+  getDocumentTypes(contract?: Job['contract']): Promise<DocumentType[]>;
   getDocumentBoard(applicationId: string): Promise<DocumentBoard>;
   /** `dateTime` é o valor de um input datetime-local, no horário de Brasília. */
   scheduleInterview(applicationId: string, dateTime: string): Promise<Application>;
@@ -148,6 +154,9 @@ function reviewDocument(id: string, status: 'aprovado' | 'recusado') {
   const store = getStore();
   const document = store.documents.find((item) => item.id === id);
   if (!document) throw new Error('Documento não encontrado.');
+  if (store.applications.some((app) => app.id === document.applicationId && app.status === 'cancelled')) {
+    throw new ApiError('Os documentos de uma candidatura cancelada ficam disponíveis apenas para consulta.', 409);
+  }
   document.status = status;
   saveStore(store);
   return delay(document);
@@ -181,18 +190,43 @@ export const mockPortalService: PortalService = {
   async getProfile() { return delay({ ...emptyProfile, ...getStore().profile, formacoes: getStore().profile.formacoes ?? [], experiencias: getStore().profile.experiencias ?? [] }); },
   async updateProfile(profile) {
     const store = getStore();
-    store.profile = { ...profile, id: profile.id ?? 'curriculo-local', updatedAt: today };
+    store.profile = { ...profile, id: profile.id ?? 'curriculo-local', arquivo: store.profile.arquivo, updatedAt: today };
     saveStore(store);
     return delay(store.profile);
   },
   async uploadResumeFile(_curriculoId, file) {
     const store = getStore();
-    store.profile = { ...store.profile, arquivo: { id: 'arquivo-local', nomeOriginal: file.name, tamanhoBytes: file.size, enviadoEm: new Date().toISOString() } };
+    const id = crypto.randomUUID();
+    store.profile.arquivo = { id, nomeOriginal: file.name, tamanhoBytes: file.size, enviadoEm: new Date().toISOString() };
     saveStore(store);
+    mockResumeFile = { id, file };
     return delay(store.profile);
   },
-  async downloadResumeFile() { return new Blob(['Arquivo de demonstração'], { type: 'application/pdf' }); },
+  async removeResumeFile() {
+    const store = getStore();
+    store.profile.arquivo = null;
+    saveStore(store);
+    mockResumeFile = undefined;
+    return delay(store.profile);
+  },
+  async downloadResumeFile() {
+    const arquivo = getStore().profile.arquivo;
+    if (!arquivo) throw new ApiError('Nenhum PDF está anexado ao currículo.', 404);
+    if (mockResumeFile?.id !== arquivo.id) throw new Error('No modo de demonstração, reenvie o PDF para abrir ou baixar o arquivo nesta sessão.');
+    return mockResumeFile.file;
+  },
   async getApplications() { return delay(getStore().applications); },
+  async cancelApplication(id, status) {
+    const store = getStore();
+    const application = store.applications.find((item) => item.id === id);
+    if (!application) throw new ApiError('Candidatura não encontrada.', 404);
+    if (application.status === 'cancelled') return delay(application);
+    if (!isApplicationInProgress(application.status)) throw new ApiError('A candidatura já está encerrada.', 409);
+    if (application.status !== status) throw new ApiError('A etapa mudou. Feche este aviso e confirme novamente na etapa atual.', 409);
+    application.status = 'cancelled';
+    saveStore(store);
+    return delay(application);
+  },
   async apply(jobId) {
     const store = getStore();
     const existing = store.applications.find((app) => app.jobId === jobId);
@@ -209,7 +243,18 @@ export const mockPortalService: PortalService = {
     // Como na API, quem já foi contratado sai da lista de candidatos.
     return delay(store.applications.filter((app) => app.jobId === jobId && app.status !== 'hired').map(candidateOf));
   },
-  async updateApplicationStatus(id, status) { const store = getStore(); const application = store.applications.find((item) => item.id === id); if (!application) throw new Error('Candidatura não encontrada'); application.status = status; saveStore(store); return delay(application); },
+  async getCandidatesForDocuments(jobId) {
+    return delay(getStore().applications.filter((app) => app.jobId === jobId).map(candidateOf));
+  },
+  async updateApplicationStatus(id, status) {
+    const store = getStore();
+    const application = store.applications.find((item) => item.id === id);
+    if (!application) throw new Error('Candidatura não encontrada');
+    if (application.status === 'cancelled' && status !== 'cancelled') throw new ApiError('A candidatura foi cancelada.', 409);
+    application.status = status;
+    saveStore(store);
+    return delay(application);
+  },
   async getDocuments() { return delay(getStore().documents); },
   async uploadDocument(applicationId, typeCode, file) {
     const store = getStore();
@@ -232,13 +277,16 @@ export const mockPortalService: PortalService = {
     if (!application) throw new Error('Candidatura não encontrada.');
     const sent = store.documents.filter((item) => item.applicationId === applicationId);
     const sentCodes = new Set(sent.map((item) => item.typeCode));
-    const required = seedDocumentTypes.filter((item) => item.required);
-    return delay({ applicationId, candidateName: candidateIdentity.name, jobTitle: application.jobTitle, sentRequired: required.filter((item) => sentCodes.has(item.code)).length, totalRequired: required.length, sent, pending: seedDocumentTypes.filter((item) => !sentCodes.has(item.code)) });
+    const readOnly = application.status === 'cancelled';
+    const allowedTypes = readOnly ? [] : seedDocumentTypes;
+    const required = allowedTypes.filter((item) => item.required);
+    return delay({ applicationId, candidateName: candidateIdentity.name, jobTitle: application.jobTitle, readOnly, sentRequired: required.filter((item) => sentCodes.has(item.code)).length, totalRequired: required.length, allowedTypes, sent, pending: allowedTypes.filter((item) => !sentCodes.has(item.code)) });
   },
   async scheduleInterview(applicationId, dateTime) {
     const store = getStore();
     const application = store.applications.find((item) => item.id === applicationId);
     if (!application) throw new Error('Candidatura não encontrada.');
+    if (application.status === 'cancelled') throw new ApiError('A candidatura foi cancelada.', 409);
     const when = new Date(`${dateTime.slice(0, 16)}:00-03:00`);
     if (when.getTime() <= Date.now()) { const message = 'A entrevista deve ser marcada para uma data e hora futuras.'; throw new ApiError(message, 400, { dataHora: message }); }
     application.status = 'interview';

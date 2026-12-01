@@ -5,7 +5,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { portalService } from '@/services/portal-service';
 import type { CandidateDocument, Employee, EmployeeProfile } from '@/types/domain';
-import { ConfirmDialog, FormError, Chip, Empty } from '@/components/common';
+import { FormError, Chip, Empty } from '@/components/common';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import type { Notice } from '@/components/common';
 import { userStatus, userTone } from '@/lib/status';
 import { DocumentRow } from '@/components/documents';
@@ -20,12 +21,9 @@ export function HrEmployeesPage({ onNotice, onDownload }: { onNotice: (notice: N
   useEffect(() => { void load(); }, []);
   /** Troca só o funcionário inativado na lista, sem recarregá-la. */
   const deactivate = async (employee: Employee) => {
-    try {
-      const updated = await portalService.deactivateEmployee(employee.id);
-      setEmployees((items) => items && items.map((item) => item.id === updated.id ? updated : item));
-      onNotice({ tone: 'ok', text: `O cadastro de ${employee.candidateName} foi inativado.` });
-    } catch (error) { onNotice({ tone: 'error', text: messageOf(error, 'Não foi possível inativar o funcionário. Tente novamente.') }); }
-    setDeactivating(null);
+    const updated = await portalService.deactivateEmployee(employee.id);
+    setEmployees((items) => items && items.map((item) => item.id === updated.id ? updated : item));
+    onNotice({ tone: 'ok', text: `O cadastro de ${employee.candidateName} foi inativado.` });
   };
   return <section className="hr-page">
     <div className="page-head"><div><h1 className="display">Funcionários</h1><p>Candidatos contratados, com os dados da contratação e os documentos.</p></div></div>
@@ -40,7 +38,7 @@ export function HrEmployeesPage({ onNotice, onDownload }: { onNotice: (notice: N
           <td className="actions-cell"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Ações para ${employee.candidateName}`}><MoreHorizontal /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-48">
             <DropdownMenuItem onClick={() => setViewing(employee)}><Eye />Ver perfil</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" disabled={employee.status === 'inativo'} onClick={() => setDeactivating(employee)}><Ban />Inativar</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" disabled={employee.status === 'inativo'} aria-haspopup="dialog" onClick={() => setDeactivating(employee)}><Ban />Inativar</DropdownMenuItem>
           </DropdownMenuContent></DropdownMenu></td>
         </tr>)}</tbody>
       </table>}
@@ -49,7 +47,14 @@ export function HrEmployeesPage({ onNotice, onDownload }: { onNotice: (notice: N
       {!employees && !loadError && <p className="empty muted">Carregando funcionários…</p>}
     </div>
     {viewing && <EmployeeDialog employee={viewing} onDownload={onDownload} onClose={() => setViewing(null)} />}
-    {deactivating && <ConfirmDialog title="Inativar funcionário?" text={`O cadastro de ${deactivating.candidateName} passa a constar como inativo. Nada é apagado: o registro e os documentos continuam na lista.`} confirm="Inativar" busyLabel="Inativando…" onCancel={() => setDeactivating(null)} onConfirm={() => deactivate(deactivating)} />}
+    {deactivating && <ConfirmDialog onClose={() => setDeactivating(null)} action={{
+      title: 'Inativar funcionário?',
+      text: `O cadastro de ${deactivating.candidateName} passa a constar como inativo. O registro e os documentos continuam na lista.`,
+      confirm: 'Inativar funcionário',
+      busyLabel: 'Inativando funcionário…',
+      destructive: true,
+      onConfirm: () => deactivate(deactivating),
+    }} />}
   </section>;
 }
 

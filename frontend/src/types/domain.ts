@@ -10,6 +10,7 @@ export type Job = {
   city: string;
   workModel: 'Presencial' | 'Híbrido' | 'Remoto';
   contract: 'CLT' | 'Estágio' | 'PJ' | 'Temporário';
+  salary?: number | null;
   publishedAt: string;
   closesAt?: string;
   status: JobStatus;
@@ -144,8 +145,11 @@ export type DocumentBoard = {
   jobTitle: string;
   sentRequired: number;
   totalRequired: number;
+  readOnly: boolean;
   sent: CandidateDocument[];
   pending: DocumentType[];
+  /** Ausente quando o frontend se conecta a uma versão anterior da API. */
+  allowedTypes?: DocumentType[];
 };
 
 /** Usuário do RH, listado em Configurações. */

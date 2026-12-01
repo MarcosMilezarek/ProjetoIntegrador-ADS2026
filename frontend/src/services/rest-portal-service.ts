@@ -17,6 +17,7 @@ interface VagaResponseDTO {
   tipoContrato: string;
   status: string;
   prazo: string | null;
+  salario: number | null;
   criadoEm: string;
   atualizadoEm: string;
 }
@@ -114,8 +115,10 @@ interface DocumentosDaCandidaturaDTO {
   vagaTitulo: string;
   enviadosExigidos: number;
   totalExigidos: number;
+  somenteLeitura?: boolean;
   enviados: DocumentoResponseDTO[];
   pendentes: TipoDocumentoDTO[];
+  tiposPermitidos?: TipoDocumentoDTO[];
 }
 
 /** Formato bruto de /notificacoes (também é o dado de cada evento do fluxo em tempo real). */
@@ -149,6 +152,7 @@ function jobFromResponse(vaga: VagaResponseDTO): Job {
     city: vaga.local ?? '',
     workModel: modalidadeFromApi[vaga.modalidade] ?? 'Presencial',
     contract: tipoContratoFromApi[vaga.tipoContrato] ?? 'CLT',
+    salary: vaga.salario ?? null,
     publishedAt: formatDate(vaga.criadoEm),
     closesAt: vaga.prazo ?? undefined,
     status: vaga.status as JobStatus,
@@ -293,6 +297,7 @@ function vagaBody(input: NewJobInput & { status: JobStatus }) {
     tipoContrato: tipoContratoToApi[input.contract],
     status: input.status,
     prazo: input.closesAt || null,
+    salario: input.salary ?? null,
   };
 }
 
@@ -395,6 +400,7 @@ export const restPortalService = {
         tipoContrato: current.tipoContrato,
         status: 'encerrada',
         prazo: current.prazo,
+        salario: current.salario ?? null,
       }),
     });
     return jobFromResponse(updated);
@@ -420,13 +426,23 @@ export const restPortalService = {
     return profileFromResponse(await apiClient<CurriculoResponseDTO>(`/curriculos/${curriculoId}/arquivo`, { method: 'POST', body }));
   },
 
-  downloadResumeFile: (curriculoId: string) => apiClient<Blob>(`/curriculos/${curriculoId}/arquivo`, {}, { as: 'blob' }),
+  removeResumeFile: async (curriculoId: string) => profileFromResponse(await apiClient<CurriculoResponseDTO>(
+    `/curriculos/${curriculoId}/arquivo`, { method: 'DELETE' },
+  )),
+
+  downloadResumeFile: (curriculoId: string, signal?: AbortSignal) => apiClient<Blob>(`/curriculos/${curriculoId}/arquivo`, { signal }, { as: 'blob' }),
 
   getApplications: async () => (await apiClient<CandidaturaResponseDTO[]>('/candidaturas/minhas')).map(applicationFromResponse),
+  cancelApplication: async (id: string, status: ApplicationStatus) => applicationFromResponse(await apiClient<CandidaturaResponseDTO>(
+    `/candidaturas/${id}/cancelamento`, { method: 'PUT', body: JSON.stringify({ statusEsperado: statusToApi[status] }) },
+  )),
 
   apply: async (jobId: string) => applicationFromResponse(await apiClient<CandidaturaResponseDTO>('/candidaturas', { method: 'POST', body: JSON.stringify({ vagaId: Number(jobId) }) })),
 
   getCandidates: async (jobId: string) => (await apiClient<CandidaturaResponseDTO[]>(`/vagas/${jobId}/candidaturas`)).map(candidateFromResponse),
+
+  getCandidatesForDocuments: async (jobId: string) =>
+    (await apiClient<CandidaturaResponseDTO[]>(`/vagas/${jobId}/documentos/candidaturas`)).map(candidateFromResponse),
 
   updateApplicationStatus: async (id: string, status: ApplicationStatus) =>
     applicationFromResponse(await apiClient<CandidaturaResponseDTO>(`/candidaturas/${id}/status`, { method: 'PUT', body: JSON.stringify({ status: statusToApi[status] }) })),
@@ -443,7 +459,11 @@ export const restPortalService = {
 
   downloadDocument: (id: string) => apiClient<Blob>(`/documentos/${id}/arquivo`, {}, { as: 'blob' }),
 
-  getDocumentTypes: async () => (await apiClient<TipoDocumentoDTO[]>('/documentos/tipos')).map(documentTypeFromResponse),
+  getDocumentTypes: async (contract?: Job['contract']) => {
+    const tipoContrato = contract ? tipoContratoToApi[contract] : undefined;
+    const url = tipoContrato ? `/documentos/tipos?tipoContrato=${tipoContrato}` : '/documentos/tipos';
+    return (await apiClient<TipoDocumentoDTO[]>(url)).map(documentTypeFromResponse);
+  },
 
   getDocumentBoard: async (applicationId: string): Promise<DocumentBoard> => {
     const board = await apiClient<DocumentosDaCandidaturaDTO>(`/candidaturas/${applicationId}/documentos`);
@@ -453,8 +473,10 @@ export const restPortalService = {
       jobTitle: board.vagaTitulo,
       sentRequired: board.enviadosExigidos,
       totalRequired: board.totalExigidos,
+      readOnly: board.somenteLeitura === true,
       sent: board.enviados.map(documentFromResponse),
       pending: board.pendentes.map(documentTypeFromResponse),
+      allowedTypes: board.tiposPermitidos?.map(documentTypeFromResponse),
     };
   },
 

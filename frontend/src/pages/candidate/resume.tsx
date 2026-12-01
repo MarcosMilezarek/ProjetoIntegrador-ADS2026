@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { Download, FileText, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Download, Eye, FileText, Plus, Trash2, Upload, X } from 'lucide-react';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { formatDate } from '@/lib/utils';
 import type { CandidateProfile, ResumeEducation, ResumeExperience, Sexo } from '@/types/domain';
-import { maxUploadBytes, localToday, formatBytes } from '@/lib/helpers';
+import { maxUploadBytes, localToday, formatBytes, messageOf } from '@/lib/helpers';
 import { Field, Chip } from '@/components/common';
+import { portalService } from '@/services/portal-service';
 
 type SaveResult = { ok: true } | { ok: false; campos?: Record<string, string> };
 
@@ -53,17 +56,19 @@ function validateResume(form: CandidateProfile): ResumeErrors {
   return errors;
 }
 
-export function ResumePage({ profile, userName, userEmail, onSave, onUpload, onDownload }: {
+export function ResumePage({ profile, userName, userEmail, onSave, onUpload, onDownload, onRemove }: {
   profile: CandidateProfile; userName: string; userEmail: string;
   onSave: (profile: CandidateProfile) => Promise<SaveResult>;
   /** Devolve a mensagem de erro, ou null quando o PDF foi aceito. */
   onUpload: (file: File) => Promise<string | null>;
   onDownload: () => Promise<void>;
+  onRemove: () => Promise<void>;
 }) {
   const [form, setForm] = useState(profile);
   const [errors, setErrors] = useState<ResumeErrors>({});
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -73,6 +78,7 @@ export function ResumePage({ profile, userName, userEmail, onSave, onUpload, onD
   const dirty = resumeSignature(form) !== signature;
   const pending = dirty || !profile.id;
   const failing = Object.keys(errors).length > 0;
+  const fileBusy = saving || uploading || confirmingRemoval;
 
   const clearErrors = (...keys: string[]) => setErrors((current) => {
     if (!keys.some((key) => key in current)) return current;
@@ -94,6 +100,7 @@ export function ResumePage({ profile, userName, userEmail, onSave, onUpload, onD
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (fileBusy) return;
     const found = validateResume(form);
     setErrors(found);
     if (Object.keys(found).length) { focusFirstInvalid(); return; }
@@ -113,12 +120,15 @@ export function ResumePage({ profile, userName, userEmail, onSave, onUpload, onD
 
   const chooseFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; event.target.value = '';
-    if (!file) return;
+    if (!file || fileBusy) return;
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) { setFileError('Só aceitamos arquivos PDF. Converta o currículo e envie de novo.'); return; }
     if (file.size > maxUploadBytes) { setFileError('O arquivo passa de 5 MB. Envie uma versão menor.'); return; }
     setFileError(null); setUploading(true);
-    setFileError(await onUpload(file));
-    setUploading(false);
+    try {
+      setFileError(await onUpload(file));
+    } finally {
+      setUploading(false);
+    }
   };
 
   const invalid = (key: string) => errors[key] ? true : undefined;
@@ -187,19 +197,88 @@ export function ResumePage({ profile, userName, userEmail, onSave, onUpload, onD
         <section className="form-section"><header><h2 id="cv-skills">Competências</h2><p>Enter ou vírgula para adicionar.</p></header><div><TagInput labelId="cv-skills" value={form.skills} onChange={(skills) => update('skills', skills)} />{errors.competencias && <small className="field-error" role="alert">{errors.competencias}</small>}</div></section>
         <section className="form-section"><header><h2 id="cv-cert">Certificações</h2><p>Opcional. Cursos e certificados fora da formação acadêmica.</p></header><div><Textarea aria-labelledby="cv-cert" placeholder="Ex.: AWS Cloud Practitioner (2024)." value={form.certificacoes} onChange={(event) => update('certificacoes', event.target.value)} />{errors.certificacoes && <small className="field-error" role="alert">{errors.certificacoes}</small>}</div></section>
         <section className="form-section"><header><h2 id="cv-arquivo">Currículo em PDF</h2><p>Opcional. Só PDF, até 5 MB. Enviar de novo substitui o anterior.</p></header><div>
-          {profile.arquivo
-            ? <div className="file-card"><span className="doc-icon"><FileText /></span><div><strong>{profile.arquivo.nomeOriginal}</strong><small>{formatBytes(profile.arquivo.tamanhoBytes)} · enviado em {formatDate(profile.arquivo.enviadoEm)}</small></div><Button type="button" variant="outline" size="sm" onClick={() => void onDownload()}><Download />Baixar</Button></div>
+          {profile.id && profile.arquivo
+            ? <div className="file-card">
+              <span className="doc-icon"><FileText /></span>
+              <div><strong>{profile.arquivo.nomeOriginal}</strong><small>{formatBytes(profile.arquivo.tamanhoBytes)} · enviado em {formatDate(profile.arquivo.enviadoEm)}</small></div>
+              <div className="resume-file-actions">
+                <ResumePreview curriculoId={profile.id} filename={profile.arquivo.nomeOriginal} disabled={fileBusy} />
+                <Button type="button" variant="outline" size="sm" disabled={fileBusy} onClick={() => void onDownload()}><Download />Baixar</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={saving || uploading} onClick={() => { setFileError(null); setConfirmingRemoval(true); }}><Trash2 />Remover<span className="sr-only"> PDF</span></Button>
+              </div>
+            </div>
             : <p className="repeat-empty">Nenhum arquivo enviado.</p>}
           <input ref={fileInput} type="file" accept="application/pdf,.pdf" hidden aria-labelledby="cv-arquivo" onChange={chooseFile} />
           {profile.id
-            ? <Button type="button" variant="outline" className="repeat-add" disabled={uploading} onClick={() => fileInput.current?.click()}><Upload />{uploading ? 'Enviando…' : profile.arquivo ? 'Substituir PDF' : 'Enviar PDF'}</Button>
+            ? <Button type="button" variant="outline" className="repeat-add" disabled={fileBusy} onClick={() => fileInput.current?.click()}><Upload />{uploading ? 'Enviando…' : profile.arquivo ? 'Substituir PDF' : 'Enviar PDF'}</Button>
             : <p className="repeat-empty">Salve o currículo primeiro para poder anexar o PDF.</p>}
           {fileError && <small className="field-error" role="alert">{fileError}</small>}
         </div></section>
       </div>
-      {pending && <div className="save-bar" data-dirty={dirty} data-invalid={failing}><span>{status}</span><Button type="submit" disabled={saving}>{saving ? 'Salvando…' : 'Salvar currículo'}</Button></div>}
+      {pending && <div className="save-bar" data-dirty={dirty} data-invalid={failing}><span>{status}</span><Button type="submit" disabled={fileBusy}>{saving ? 'Salvando…' : 'Salvar currículo'}</Button></div>}
     </form>
+    {confirmingRemoval && <ConfirmDialog onClose={() => setConfirmingRemoval(false)} action={{
+      title: 'Remover o PDF do currículo?',
+      text: 'O PDF deixará de aparecer no seu currículo, inclusive para o RH que tem acesso a ele. Seus dados e candidaturas continuam salvos.',
+      confirm: 'Remover PDF',
+      busyLabel: 'Removendo…',
+      destructive: true,
+      onConfirm: onRemove,
+    }} />}
   </main>;
+}
+
+function ResumePreview({ curriculoId, filename, disabled }: { curriculoId: string; filename: string; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  return <Dialog open={open} onOpenChange={setOpen}>
+    <DialogTrigger asChild>
+      <Button type="button" variant="outline" size="sm" disabled={disabled}><Eye />Pré-visualizar</Button>
+    </DialogTrigger>
+    <DialogContent className="job-dialog resume-preview">
+      <DialogHeader>
+        <DialogTitle>Prévia do currículo</DialogTitle>
+        <DialogDescription className="break-all">{filename}</DialogDescription>
+      </DialogHeader>
+      {open && <ResumePreviewFile curriculoId={curriculoId} filename={filename} />}
+    </DialogContent>
+  </Dialog>;
+}
+
+function ResumePreviewFile({ curriculoId, filename }: { curriculoId: string; filename: string }) {
+  const [file, setFile] = useState<{ url: string; pdf: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let url: string | undefined;
+    portalService.downloadResumeFile(curriculoId, controller.signal).then((blob) => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setFile({ url, pdf: blob.type === 'application/pdf' });
+    }).catch((problem) => {
+      if (!controller.signal.aborted) setError(messageOf(problem, 'Não foi possível carregar o arquivo. Feche a prévia e tente novamente.'));
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [curriculoId]);
+
+  if (error) return <p className="field-error" role="alert">{error}</p>;
+  if (!file) return <p className="repeat-empty" role="status">Carregando o arquivo…</p>;
+
+  const canPreview = file.pdf && navigator.pdfViewerEnabled;
+  return <>
+    <p className="repeat-empty">{canPreview
+      ? 'Se o PDF não aparecer, abra em outra aba ou baixe o arquivo.'
+      : file.pdf ? 'Este navegador não oferece prévia de PDF. Baixe o arquivo para abrir no seu dispositivo.'
+        : 'Este formato não tem prévia. Baixe o arquivo para abrir no seu dispositivo.'}</p>
+    <div className="resume-file-actions">
+      {canPreview && <Button asChild variant="outline" size="sm"><a href={file.url} target="_blank" rel="noopener noreferrer">Abrir em nova aba</a></Button>}
+      <Button asChild variant="outline" size="sm"><a href={file.url} download={filename}><Download />Baixar arquivo</a></Button>
+    </div>
+    {canPreview && <iframe className="resume-preview-frame" src={file.url} title={`Currículo em PDF: ${filename}`} />}
+  </>;
 }
 
 function TagInput({ value, onChange, labelId }: { value: string[]; onChange: (value: string[]) => void; labelId: string }) {
