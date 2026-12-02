@@ -49,12 +49,12 @@ class VagaControllerTest {
 
     private final VagaResponse vagaDesenvolvedor = new VagaResponse(
         1L, 1L, "Desenvolvedor Backend", "Descrição", "Java", null, null, "Remoto",
-        "remoto", "clt", "rascunho", null, LocalDateTime.now(), LocalDateTime.now());
+        "remoto", "clt", "rascunho", null, null, LocalDateTime.now(), LocalDateTime.now());
 
     private String novaVaga() {
         return objectMapper.writeValueAsString(new VagaRequest(
             "Desenvolvedor Backend", "Descrição", "Java", null, null, "Remoto",
-            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null));
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null, null));
     }
 
     @Test
@@ -138,14 +138,14 @@ class VagaControllerTest {
     void putDeveAtualizarVaga() throws Exception {
         VagaResponse encerrada = new VagaResponse(
             1L, 1L, "Desenvolvedor Backend", "Descrição", "Java", null, null, "Remoto",
-            "remoto", "clt", "encerrada", null, LocalDateTime.now(), LocalDateTime.now());
+            "remoto", "clt", "encerrada", null, null, LocalDateTime.now(), LocalDateTime.now());
         when(vagaService.atualizar(eq(1L), any(VagaUpdateRequest.class), eq(RH))).thenReturn(encerrada);
 
         mockMvc.perform(put("/vagas/1").with(comoRh(1))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new VagaUpdateRequest(
                     "Desenvolvedor Backend", "Descrição", "Java", null, null, "Remoto",
-                    Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.encerrada, null))))
+                    Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.encerrada, null, null))))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("encerrada"));
     }
@@ -159,7 +159,7 @@ class VagaControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new VagaUpdateRequest(
                     "Vaga", "Descrição", null, null, null, null,
-                    Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null))))
+                    Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null, null))))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.mensagem").value("Esta vaga está sob responsabilidade de outro RH."));
     }
@@ -173,7 +173,7 @@ class VagaControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new VagaUpdateRequest(
                     "Vaga", "Descrição", null, null, null, null,
-                    Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null))))
+                    Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null, null))))
             .andExpect(status().isNotFound());
     }
 }

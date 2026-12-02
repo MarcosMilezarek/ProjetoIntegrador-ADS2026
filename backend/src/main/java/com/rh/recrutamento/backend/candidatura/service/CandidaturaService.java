@@ -110,6 +110,35 @@ public class CandidaturaService {
             .toList();
     }
 
+    @Transactional
+    public CandidaturaResponse cancelar(Long id, Candidatura.Status statusEsperado, UsuarioLogado logado) {
+        Candidatura candidatura = obterParaAlteracao(id);
+        Usuario candidato = candidatura.getCandidato();
+        if (!logado.ehCandidato() || !candidato.getId().equals(logado.id())
+                || candidato.getPerfil() != Usuario.Perfil.candidato || !candidato.estaAtivo()) {
+            throw new AcessoNegadoException("Apenas o candidato titular com conta ativa pode cancelar a candidatura.");
+        }
+        Candidatura.Status atual = candidatura.getStatus();
+        if (atual == Candidatura.Status.cancelado) {
+            return candidaturaMapper.toResponse(candidatura);
+        }
+        if (!atual.emAndamento()) {
+            throw new CandidaturaNaoPermitidaException("A candidatura já está encerrada e não pode ser cancelada.");
+        }
+        if (atual != statusEsperado) {
+            throw new CandidaturaNaoPermitidaException("A etapa mudou para “" + atual.getRotulo()
+                + "”. Feche este aviso e confirme novamente na etapa atual.");
+        }
+
+        mudarEtapa(candidatura, Candidatura.Status.cancelado, "Candidatura cancelada pelo próprio candidato.", logado);
+        Vaga vaga = candidatura.getVaga();
+        notificacaoService.notificar(vaga.getRh(), Notificacao.Tipo.candidatura, id, "Candidatura cancelada",
+            candidato.getNome() + " cancelou a candidatura à vaga " + vaga.getTitulo() + ".");
+        notificacaoService.notificar(candidato, Notificacao.Tipo.candidatura, id, "Candidatura cancelada",
+            mensagemDaEtapa(candidatura, Candidatura.Status.cancelado));
+        return candidaturaMapper.toResponse(candidatura);
+    }
+
     /**
      * Quem ja foi contratado deixa a lista de candidatos e passa a aparecer em Funcionarios.
      * E o unico ponto que entrega a triagem por IA, e so ao RH da vaga (ou ao administrador).
@@ -129,11 +158,21 @@ public class CandidaturaService {
             .toList();
     }
 
+    public List<CandidaturaResponse> listarParaDocumentos(Long vagaId, UsuarioLogado logado) {
+        verificarResponsavel(obterVaga(vagaId), logado);
+        return candidaturaRepository.findByVaga_IdOrderByDataCandidaturaAsc(vagaId).stream()
+            .map(candidaturaMapper::toResponse)
+            .toList();
+    }
+
     @Transactional
     public CandidaturaResponse alterarStatus(Long id, StatusCandidaturaRequest request, UsuarioLogado logado) {
-        Candidatura candidatura = obterCandidatura(id);
+        Candidatura candidatura = obterParaAlteracao(id);
         verificarResponsavel(candidatura.getVaga(), logado);
         exigirNaoContratada(candidatura);
+        if (request.status() != Candidatura.Status.cancelado) {
+            exigirNaoCancelada(candidatura);
+        }
         if (request.status() == Candidatura.Status.contratado) {
             throw new CandidaturaNaoPermitidaException(
                 "Para contratar, use a ação Contratar: ela confere se o candidato está aprovado e com todos os documentos aprovados.");
@@ -149,9 +188,10 @@ public class CandidaturaService {
     /** Confirma a entrevista: grava a data e hora, leva a candidatura para a etapa entrevista e avisa o candidato. */
     @Transactional
     public CandidaturaResponse agendarEntrevista(Long id, EntrevistaRequest request, UsuarioLogado logado) {
-        Candidatura candidatura = obterCandidatura(id);
+        Candidatura candidatura = obterParaAlteracao(id);
         verificarResponsavel(candidatura.getVaga(), logado);
         exigirNaoContratada(candidatura);
+        exigirNaoCancelada(candidatura);
 
         String horario = HORARIO_ENTREVISTA.format(request.dataHora());
         candidatura.agendarEntrevista(request.dataHora());
@@ -166,7 +206,7 @@ public class CandidaturaService {
     /** O candidato confirma presenca na entrevista marcada: so o dono da candidatura, e so se ha entrevista marcada. */
     @Transactional
     public CandidaturaResponse confirmarPresenca(Long id, UsuarioLogado logado) {
-        Candidatura candidatura = obterCandidatura(id);
+        Candidatura candidatura = obterParaAlteracao(id);
         if (!candidatura.getCandidato().getId().equals(logado.id())) {
             throw new AcessoNegadoException("Você só pode confirmar presença nas suas próprias entrevistas.");
         }
@@ -202,12 +242,12 @@ public class CandidaturaService {
      */
     @Transactional
     public FuncionarioResponse contratar(Long id, UsuarioLogado logado) {
-        Candidatura candidatura = obterCandidatura(id);
+        Candidatura candidatura = obterParaAlteracao(id);
         verificarResponsavel(candidatura.getVaga(), logado);
         if (candidatura.getStatus() != Candidatura.Status.aprovado) {
             throw new CandidaturaNaoPermitidaException("Só é possível contratar candidatos com a candidatura aprovada.");
         }
-        List<String> faltando = documentoService.obrigatoriosNaoAprovados(id);
+        List<String> faltando = documentoService.obrigatoriosNaoAprovados(candidatura);
         if (!faltando.isEmpty()) {
             throw new CandidaturaNaoPermitidaException(
                 "Ainda faltam documentos aprovados para contratar: " + String.join(", ", faltando) + ".");
@@ -258,8 +298,14 @@ public class CandidaturaService {
         }
     }
 
-    private Candidatura obterCandidatura(Long id) {
-        return candidaturaRepository.findById(id)
+    private void exigirNaoCancelada(Candidatura candidatura) {
+        if (candidatura.getStatus() == Candidatura.Status.cancelado) {
+            throw new CandidaturaNaoPermitidaException("A candidatura foi cancelada e permanece disponível para consulta.");
+        }
+    }
+
+    private Candidatura obterParaAlteracao(Long id) {
+        return candidaturaRepository.buscarParaAlteracao(id)
             .orElseThrow(() -> new RecursoNaoEncontradoException("Candidatura " + id + " não encontrada."));
     }
 

@@ -100,11 +100,13 @@ public class SegurancaConfig {
                 // candidaturas: o candidato se inscreve e acompanha as proprias; o RH gerencia as das suas vagas
                 .requestMatchers(HttpMethod.POST, "/candidaturas").hasRole(CANDIDATO)
                 .requestMatchers(HttpMethod.GET, "/candidaturas/minhas").hasRole(CANDIDATO)
-                .requestMatchers(HttpMethod.GET, "/vagas/*/candidaturas").hasAnyRole(RH, ADMINISTRADOR)
+                .requestMatchers(HttpMethod.GET, "/vagas/*/candidaturas", "/vagas/*/documentos/candidaturas")
+                    .hasAnyRole(RH, ADMINISTRADOR)
                 .requestMatchers(HttpMethod.PUT, "/candidaturas/*/status", "/candidaturas/*/entrevista")
                     .hasAnyRole(RH, ADMINISTRADOR)
-                // presenca na entrevista: so o candidato (e so a propria, conferida no service)
-                .requestMatchers(HttpMethod.PUT, "/candidaturas/*/entrevista/presenca").hasRole(CANDIDATO)
+                // presença e cancelamento: só o titular da candidatura, conferido no service
+                .requestMatchers(HttpMethod.PUT, "/candidaturas/*/entrevista/presenca", "/candidaturas/*/cancelamento")
+                    .hasRole(CANDIDATO)
                 // agenda, contratacao e funcionarios: so o RH (ou o administrador)
                 .requestMatchers(HttpMethod.GET, "/agenda").hasAnyRole(RH, ADMINISTRADOR)
                 .requestMatchers(HttpMethod.POST, "/candidaturas/*/contratar").hasAnyRole(RH, ADMINISTRADOR)
@@ -119,6 +121,7 @@ public class SegurancaConfig {
                 // curriculo: so o proprio candidato escreve
                 .requestMatchers(HttpMethod.POST, "/curriculos", "/curriculos/*/arquivo").hasRole(CANDIDATO)
                 .requestMatchers(HttpMethod.PUT, "/curriculos/*").hasRole(CANDIDATO)
+                .requestMatchers(HttpMethod.DELETE, "/curriculos/*/arquivo").hasRole(CANDIDATO)
 
                 .anyRequest().authenticated())
             .oauth2ResourceServer(servidor -> servidor

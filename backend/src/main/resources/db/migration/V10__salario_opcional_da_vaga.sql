@@ -1,0 +1,1 @@
+ALTER TABLE vaga ADD COLUMN salario DECIMAL(12, 2) NULL;

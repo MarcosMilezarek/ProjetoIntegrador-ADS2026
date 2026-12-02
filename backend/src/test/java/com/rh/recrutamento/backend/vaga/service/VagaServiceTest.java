@@ -62,7 +62,7 @@ class VagaServiceTest {
     void criarDeveUsarRascunhoQuandoStatusNaoInformado() {
         VagaRequest request = new VagaRequest(
             "Desenvolvedor Backend", "Descrição da vaga", "Java, Spring", null, null, "Remoto",
-            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null);
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null, null);
         when(usuarioRepository.findById(1L)).thenReturn(Optional.of(rh(1L)));
         when(vagaRepository.save(any(Vaga.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -80,7 +80,7 @@ class VagaServiceTest {
     void criarDeveRespeitarStatusInformado() {
         VagaRequest request = new VagaRequest(
             "Desenvolvedor Backend", "Descrição", null, null, null, null,
-            Vaga.Modalidade.hibrido, Vaga.TipoContrato.pj, Vaga.Status.aberta, null);
+            Vaga.Modalidade.hibrido, Vaga.TipoContrato.pj, Vaga.Status.aberta, null, null);
         when(usuarioRepository.findById(1L)).thenReturn(Optional.of(rh(1L)));
         when(vagaRepository.save(any(Vaga.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -92,7 +92,7 @@ class VagaServiceTest {
         Usuario candidato = new Usuario("Marina", "marina@email.com", "hash", Usuario.Perfil.candidato, Usuario.Status.ativo);
         ReflectionTestUtils.setField(candidato, "id", 2L);
         VagaRequest request = new VagaRequest(
-            "Vaga", "Descrição", null, null, null, null, Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null);
+            "Vaga", "Descrição", null, null, null, null, Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null, null);
         when(usuarioRepository.findById(2L)).thenReturn(Optional.of(candidato));
 
         // token emitido quando ainda era RH: o banco e quem decide
@@ -104,7 +104,7 @@ class VagaServiceTest {
     @Test
     void criarDeveRecusarQuandoRhNaoExiste() {
         VagaRequest request = new VagaRequest(
-            "Vaga", "Descrição", null, null, null, null, Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null);
+            "Vaga", "Descrição", null, null, null, null, Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null, null);
         when(usuarioRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> vagaService.criar(request, new UsuarioLogado(99L, Usuario.Perfil.rh)))
@@ -146,7 +146,7 @@ class VagaServiceTest {
 
         VagaResponse resposta = vagaService.atualizar(1L, new VagaUpdateRequest(
             "Vaga Atualizada", "Nova descrição", "Novo requisito", null, null, "São Paulo",
-            Vaga.Modalidade.presencial, Vaga.TipoContrato.estagio, Vaga.Status.aberta, null), RH_1);
+            Vaga.Modalidade.presencial, Vaga.TipoContrato.estagio, Vaga.Status.aberta, null, null), RH_1);
 
         assertThat(resposta.titulo()).isEqualTo("Vaga Atualizada");
         assertThat(resposta.modalidade()).isEqualTo("presencial");
@@ -161,7 +161,7 @@ class VagaServiceTest {
 
         VagaResponse resposta = vagaService.atualizar(1L, new VagaUpdateRequest(
             "Vaga A", "Descrição", null, null, null, null,
-            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.encerrada, null), RH_1);
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.encerrada, null, null), RH_1);
 
         assertThat(resposta.status()).isEqualTo("encerrada");
     }
@@ -172,7 +172,7 @@ class VagaServiceTest {
 
         assertThatThrownBy(() -> vagaService.atualizar(99L, new VagaUpdateRequest(
             "Vaga", "Descrição", null, null, null, null,
-            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null), RH_1))
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null, null), RH_1))
             .isInstanceOf(RecursoNaoEncontradoException.class);
         verify(vagaRepository, never()).save(any());
     }
@@ -185,7 +185,7 @@ class VagaServiceTest {
         when(vagaRepository.save(any(Vaga.class))).thenAnswer(inv -> inv.getArgument(0));
 
         VagaRequest request = new VagaRequest(
-            "Vaga", "Descrição", null, null, null, null, Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null);
+            "Vaga", "Descrição", null, null, null, null, Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, null, null, null);
 
         assertThat(vagaService.criar(request, ADMINISTRADOR).rhId()).isEqualTo(9L);
     }
@@ -228,7 +228,7 @@ class VagaServiceTest {
 
         assertThatThrownBy(() -> vagaService.atualizar(1L, new VagaUpdateRequest(
             "Vaga", "Descrição", null, null, null, null,
-            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null), RH_2))
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null, null), RH_2))
             .isInstanceOf(AcessoNegadoException.class);
         verify(vagaRepository, never()).save(any());
     }
@@ -240,7 +240,7 @@ class VagaServiceTest {
 
         VagaResponse resposta = vagaService.atualizar(1L, new VagaUpdateRequest(
             "Vaga B", "Descrição", null, null, null, null,
-            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null), ADMINISTRADOR);
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null, null), ADMINISTRADOR);
 
         assertThat(resposta.titulo()).isEqualTo("Vaga B");
     }

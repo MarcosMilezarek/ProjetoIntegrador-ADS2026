@@ -15,5 +15,7 @@ public record DocumentosDaCandidaturaResponse(
     long enviadosExigidos,
     long totalExigidos,
     List<DocumentoResponse> enviados,
-    List<TipoDocumentoResponse> pendentes
+    List<TipoDocumentoResponse> pendentes,
+    List<TipoDocumentoResponse> tiposPermitidos,
+    boolean somenteLeitura
 ) {}

@@ -1,17 +1,28 @@
 package com.rh.recrutamento.backend.integracao;
 
+import com.rh.recrutamento.backend.auth.dto.UsuarioLogado;
 import com.rh.recrutamento.backend.auth.service.TokenService;
 import com.rh.recrutamento.backend.curriculo.repository.CurriculoRepository;
+import com.rh.recrutamento.backend.curriculo.service.CurriculoService;
 import com.rh.recrutamento.backend.usuario.entity.Usuario;
 import com.rh.recrutamento.backend.usuario.repository.UsuarioRepository;
+import com.rh.recrutamento.backend.vaga.entity.Vaga;
+import com.rh.recrutamento.backend.vaga.repository.VagaRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -35,6 +46,18 @@ class CurriculoIntegracaoTest {
 
     @Autowired
     private TokenService tokenService;
+
+    @Autowired
+    private CurriculoService curriculoService;
+
+    @Autowired
+    private VagaRepository vagaRepository;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Value("${app.upload.dir}")
+    private String uploadDir;
 
     @Test
     void deveCriarPrimeiroCurriculoDoCandidatoEDevolverDadosCompletos() throws Exception {
@@ -147,6 +170,100 @@ class CurriculoIntegracaoTest {
         mockMvc.perform(multipart("/curriculos/" + id + "/arquivo").header("Authorization", tokenDe(usuarioId))
                 .file(new MockMultipartFile("arquivo", "foto.png", "image/png", "png".getBytes())))
             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void removeAnexoSemApagarCurriculoNemCandidaturaEPermiteNovoEnvio() throws Exception {
+        Long usuarioId = novoCandidato("remocao.curriculo@teste.com");
+        Long outroId = novoCandidato("outro.curriculo@teste.com");
+        Usuario rh = usuarioRepository.save(new Usuario(
+            "RH Teste", "rh.curriculo@teste.com", "hash", Usuario.Perfil.rh, Usuario.Status.ativo));
+        Vaga vaga = abrirVaga(rh, "Primeira vaga");
+        Vaga outraVaga = abrirVaga(rh, "Segunda vaga");
+        String token = tokenDe(usuarioId);
+
+        candidatar(vaga, token, 409);
+        mockMvc.perform(post("/curriculos").header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"resumo\":\"Experiência em Java\"}"))
+            .andExpect(status().isCreated());
+        Long id = idDoCurriculoDe(usuarioId);
+        String rota = "/curriculos/" + id + "/arquivo";
+        enviarPdf(rota, token, "original.pdf");
+        candidatar(vaga, token, 201);
+        Path arquivo = caminhoDoAnexo(usuarioId);
+        assertThat(arquivo).exists();
+
+        mockMvc.perform(get(rota).header("Authorization", tokenDe(rh.getId()))).andExpect(status().isOk());
+        mockMvc.perform(delete(rota)).andExpect(status().isUnauthorized());
+        mockMvc.perform(delete(rota).header("Authorization", tokenDe(outroId))).andExpect(status().isForbidden());
+        mockMvc.perform(delete(rota).header("Authorization", tokenDe(rh.getId()))).andExpect(status().isForbidden());
+        assertThat(arquivo).exists();
+
+        mockMvc.perform(delete(rota).header("Authorization", token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.arquivo").value(nullValue()))
+            .andExpect(jsonPath("$.resumo").value("Experiência em Java"));
+        assertThat(arquivo).doesNotExist();
+        mockMvc.perform(delete(rota).header("Authorization", token)).andExpect(status().isOk());
+        mockMvc.perform(get(rota).header("Authorization", token)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/curriculos/" + id).header("Authorization", tokenDe(rh.getId())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.arquivo").value(nullValue()));
+        mockMvc.perform(get("/candidaturas/minhas").header("Authorization", token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].vagaId").value(vaga.getId()));
+
+        candidatar(outraVaga, token, 201);
+        enviarPdf(rota, token, "reenviado.pdf");
+        mockMvc.perform(get(rota).header("Authorization", token))
+            .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF));
+    }
+
+    @Test
+    void rollbackDaRemocaoMantemPdfDisponivel() throws Exception {
+        Long usuarioId = novoCandidato("rollback.curriculo@teste.com");
+        String token = tokenDe(usuarioId);
+        mockMvc.perform(post("/curriculos").header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+            .andExpect(status().isCreated());
+        Long id = idDoCurriculoDe(usuarioId);
+        String rota = "/curriculos/" + id + "/arquivo";
+        enviarPdf(rota, token, "rollback.pdf");
+        Path arquivo = caminhoDoAnexo(usuarioId);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(transacao -> {
+            curriculoService.removerArquivo(id, new UsuarioLogado(usuarioId, Usuario.Perfil.candidato));
+            curriculoRepository.flush();
+            transacao.setRollbackOnly();
+        });
+
+        assertThat(arquivo).exists();
+        mockMvc.perform(get(rota).header("Authorization", token)).andExpect(status().isOk());
+    }
+
+    private void enviarPdf(String rota, String token, String nome) throws Exception {
+        mockMvc.perform(multipart(rota).file(new MockMultipartFile(
+                "arquivo", nome, "application/pdf", "%PDF-1.4 teste".getBytes())).header("Authorization", token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.arquivo.nomeOriginal").value(nome));
+    }
+
+    private Path caminhoDoAnexo(Long usuarioId) {
+        return new TransactionTemplate(transactionManager).execute(transacao -> {
+            var curriculo = curriculoRepository.findByUsuario_Id(usuarioId).orElseThrow();
+            return Path.of(uploadDir, "curriculo", curriculo.getArquivo().getNomeArmazenado());
+        });
+    }
+
+    private Vaga abrirVaga(Usuario rh, String titulo) {
+        return vagaRepository.save(new Vaga(rh, titulo, "Descrição", null, null, null, null,
+            Vaga.Modalidade.remoto, Vaga.TipoContrato.clt, Vaga.Status.aberta, null));
+    }
+
+    private void candidatar(Vaga vaga, String token, int codigo) throws Exception {
+        mockMvc.perform(post("/candidaturas").header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"vagaId\":" + vaga.getId() + "}"))
+            .andExpect(status().is(codigo));
     }
 
     private String tokenDe(Long usuarioId) {

@@ -1,6 +1,7 @@
 package com.rh.recrutamento.backend.candidatura.controller;
 
 import com.rh.recrutamento.backend.auth.dto.UsuarioLogado;
+import com.rh.recrutamento.backend.candidatura.dto.request.CancelamentoCandidaturaRequest;
 import com.rh.recrutamento.backend.candidatura.dto.request.CandidaturaRequest;
 import com.rh.recrutamento.backend.candidatura.dto.request.EntrevistaRequest;
 import com.rh.recrutamento.backend.candidatura.dto.request.StatusCandidaturaRequest;
@@ -38,11 +39,26 @@ public class CandidaturaController {
         return ResponseEntity.ok(candidaturaService.listarMinhas(UsuarioLogado.de(jwt)));
     }
 
+    /** Portal do candidato: cancela a própria candidatura na etapa que confirmou. */
+    @PutMapping("/candidaturas/{id}/cancelamento")
+    public ResponseEntity<CandidaturaResponse> cancelar(@PathVariable Long id,
+                                                        @Valid @RequestBody CancelamentoCandidaturaRequest request,
+                                                        @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok(candidaturaService.cancelar(id, request.statusEsperado(), UsuarioLogado.de(jwt)));
+    }
+
     /** Painel do RH: inscritos de uma vaga, com a triagem por IA. */
     @GetMapping("/vagas/{vagaId}/candidaturas")
     public ResponseEntity<List<CandidaturaRhResponse>> listarPorVaga(@PathVariable Long vagaId,
                                                                      @AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok(candidaturaService.listarPorVaga(vagaId, UsuarioLogado.de(jwt)));
+    }
+
+    /** Candidaturas da vaga para consulta de documentos, inclusive após a contratação. */
+    @GetMapping("/vagas/{vagaId}/documentos/candidaturas")
+    public ResponseEntity<List<CandidaturaResponse>> listarParaDocumentos(@PathVariable Long vagaId,
+                                                                          @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok(candidaturaService.listarParaDocumentos(vagaId, UsuarioLogado.de(jwt)));
     }
 
     /** Painel do RH: muda a etapa do candidato na vaga e registra no historico. */

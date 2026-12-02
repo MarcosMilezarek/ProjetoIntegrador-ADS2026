@@ -60,12 +60,12 @@ class DocumentoServiceTest {
     @BeforeEach
     void montarService() {
         documentoService = new DocumentoService(documentoRepository, candidaturaRepository,
-            new DocumentoMapperImpl(), arquivoStorage, notificacaoService);
+            new DocumentoMapperImpl(), arquivoStorage, notificacaoService, new CatalogoDocumentos(false));
     }
 
     @Test
     void candidatoAprovadoEnviaDocumento() {
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
         when(arquivoStorage.salvar(eq("documento"), any(), eq("pdf"))).thenReturn("gerado.pdf");
         when(documentoRepository.save(any(Documento.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -84,7 +84,7 @@ class DocumentoServiceTest {
     @Test
     void reenviarOMesmoTipoSubstituiOArquivoAnterior() {
         Documento anterior = documentoDaAna();
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
         when(arquivoStorage.salvar(eq("documento"), any(), eq("pdf"))).thenReturn("novo.pdf");
         when(documentoRepository.findByCandidatura_IdAndTipo(20L, Documento.Tipo.rg)).thenReturn(Optional.of(anterior));
 
@@ -98,7 +98,7 @@ class DocumentoServiceTest {
 
     @Test
     void tipoForaDaListaDeveSerRecusado() {
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
 
         assertThatThrownBy(() -> documentoService.enviar(20L, "Comprovante qualquer", pdf, ANA))
             .isInstanceOf(ArquivoInvalidoException.class)
@@ -114,7 +114,7 @@ class DocumentoServiceTest {
         var quadro = documentoService.situacao(20L, RITA);
 
         assertThat(quadro.enviados()).extracting(DocumentoResponse::tipoCodigo).containsExactly("rg");
-        assertThat(quadro.pendentes()).hasSize(Documento.Tipo.values().length - 1)
+        assertThat(quadro.pendentes()).hasSize(10)
             .noneMatch(t -> t.codigo().equals("rg"));
         assertThat(quadro.enviadosExigidos()).isEqualTo(1);
         assertThat(quadro.totalExigidos()).isEqualTo(10);
@@ -124,7 +124,7 @@ class DocumentoServiceTest {
 
     @Test
     void envioAntesDaAprovacaoDeveSerRecusado() {
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.entrevista)));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.entrevista)));
 
         assertThatThrownBy(() -> documentoService.enviar(20L, "RG", pdf, ANA))
             .isInstanceOf(DocumentoNaoPermitidoException.class);
@@ -133,7 +133,7 @@ class DocumentoServiceTest {
 
     @Test
     void envioNaCandidaturaDeOutroCandidatoDeveSerNegado() {
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
 
         assertThatThrownBy(() -> documentoService.enviar(20L, "RG", pdf, BRUNO))
             .isInstanceOf(AcessoNegadoException.class);
@@ -142,7 +142,7 @@ class DocumentoServiceTest {
 
     @Test
     void formatoForaDePdfOuDocxDeveSerRecusado() {
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidaturaDaAna(Candidatura.Status.aprovado)));
 
         assertThatThrownBy(() -> documentoService.enviar(20L, "RG",
             new MockMultipartFile("arquivo", "rg.png", "image/png", "png".getBytes()), ANA))
@@ -188,6 +188,17 @@ class DocumentoServiceTest {
             .isEqualTo("%PDF".getBytes());
         assertThatThrownBy(() -> documentoService.baixar(30L, BRUNO)).isInstanceOf(AcessoNegadoException.class);
         assertThatThrownBy(() -> documentoService.baixar(30L, PAULO)).isInstanceOf(AcessoNegadoException.class);
+    }
+
+    @Test
+    void conservaListaAnteriorSemRegimeParaTemporarioEEnquantoPropostaDesabilitada() {
+        CatalogoDocumentos proposta = new CatalogoDocumentos(true);
+        List<Documento.Tipo> anterior = proposta.paraRegime(null);
+
+        assertThat(anterior).hasSize(11).contains(Documento.Tipo.ctps, Documento.Tipo.certificado_reservista);
+        assertThat(proposta.paraRegime(Vaga.TipoContrato.temporario)).isEqualTo(anterior);
+        assertThat(new CatalogoDocumentos(false).paraRegime(Vaga.TipoContrato.pj)).isEqualTo(anterior);
+        assertThat(new CatalogoDocumentos(false).paraRegime(Vaga.TipoContrato.estagio)).isEqualTo(anterior);
     }
 
     /** Candidatura da Ana (id 1) na vaga da Rita (id 7). */

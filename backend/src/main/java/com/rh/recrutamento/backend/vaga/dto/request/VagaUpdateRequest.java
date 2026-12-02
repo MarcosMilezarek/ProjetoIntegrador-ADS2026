@@ -1,10 +1,13 @@
 package com.rh.recrutamento.backend.vaga.dto.request;
 
 import com.rh.recrutamento.backend.vaga.entity.Vaga;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /** Entrada para edição ou encerramento de vaga (PUT /vagas/{id}). Encerrar = enviar status=encerrada. */
@@ -38,5 +41,9 @@ public record VagaUpdateRequest(
     @NotNull(message = "O status é obrigatório.")
     Vaga.Status status,
 
-    LocalDate prazo
+    LocalDate prazo,
+
+    @PositiveOrZero(message = "O salário deve ser maior ou igual a zero.")
+    @Digits(integer = 10, fraction = 2, message = "O salário deve ter até 10 dígitos inteiros e 2 casas decimais.")
+    BigDecimal salario
 ) {}

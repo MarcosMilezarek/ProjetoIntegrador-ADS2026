@@ -68,4 +68,9 @@ public class CurriculoController {
                 .filename(arquivo.nomeOriginal(), StandardCharsets.UTF_8).build().toString())
             .body(arquivo.conteudo());
     }
+
+    @DeleteMapping("/{id}/arquivo")
+    public ResponseEntity<CurriculoResponse> removerArquivo(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return ResponseEntity.ok(curriculoService.removerArquivo(id, UsuarioLogado.de(jwt)));
+    }
 }

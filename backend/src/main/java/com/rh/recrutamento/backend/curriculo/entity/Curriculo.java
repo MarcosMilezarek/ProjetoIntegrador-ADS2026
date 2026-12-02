@@ -120,5 +120,9 @@ public class Curriculo {
         }
     }
 
+    public void removerArquivo() {
+        this.arquivo = null;
+    }
+
     public enum Sexo { feminino, masculino, outro, nao_informado }
 }

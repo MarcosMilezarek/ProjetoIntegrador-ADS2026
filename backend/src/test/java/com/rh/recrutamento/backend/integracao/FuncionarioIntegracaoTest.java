@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,6 +52,14 @@ class FuncionarioIntegracaoTest {
         Usuario admin = usuario("admin@funcionario.test", Usuario.Perfil.administrador);
         Usuario ana = usuario("ana@funcionario.test", Usuario.Perfil.candidato);
         Funcionario contratada = contratar(ana, rita);
+
+        Funcionario funcionario = funcionarioRepository.findById(contratada.getId()).orElseThrow();
+        Long candidaturaId = funcionario.getCandidatura().getId();
+        mockMvc.perform(put("/candidaturas/" + candidaturaId + "/cancelamento").header("Authorization", token(ana))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"statusEsperado\":\"aprovado\"}"))
+            .andExpect(status().isConflict());
+        assertThat(candidaturaRepository.findById(candidaturaId).orElseThrow().getStatus())
+            .isEqualTo(Candidatura.Status.contratado);
 
         // candidato nao entra no painel de funcionarios
         mockMvc.perform(get("/funcionarios").header("Authorization", token(ana)))

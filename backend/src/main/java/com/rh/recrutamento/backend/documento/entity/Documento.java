@@ -84,7 +84,7 @@ public class Documento {
     }
 
     /**
-     * Documentos que o RH pede para a contratacao, na ordem em que aparecem para o candidato.
+     * Tipos de documento persistidos. A lista e a ordem de cada regime ficam no catalogo.
      * Os obrigatorios entram na contagem de enviados sobre o total exigido; o condicional so vale
      * para quem se enquadra na condicao.
      */
@@ -99,7 +99,11 @@ public class Documento {
         pis_pasep("PIS ou PASEP", true, null),
         certidao_nascimento_casamento("Certidão de nascimento ou casamento", true, null),
         dados_bancarios("Dados bancários", true, null),
-        certificado_reservista("Certificado de reservista", false, "Obrigatório para homens de 18 a 45 anos.");
+        certificado_reservista("Certificado de reservista", false, "Obrigatório para homens de 18 a 45 anos."),
+        comprovante_cnpj("Comprovante de inscrição no CNPJ", true, null),
+        ato_constitutivo("Ato constitutivo ou CCMEI", true, null),
+        declaracao_matricula("Declaração de matrícula atualizada", true, null),
+        termo_compromisso_estagio("Termo de compromisso de estágio", true, null);
 
         private final String nome;
         private final boolean obrigatorio;

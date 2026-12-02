@@ -58,6 +58,7 @@ public class VagaService {
             request.status() != null ? request.status() : Vaga.Status.rascunho,
             request.prazo()
         );
+        vaga.atualizarSalario(request.salario());
 
         Vaga salva = vagaRepository.save(vaga);
         if (salva.getStatus() == Vaga.Status.aberta) {
@@ -109,6 +110,7 @@ public class VagaService {
             request.status(),
             request.prazo()
         );
+        vaga.atualizarSalario(request.salario());
 
         Vaga salva = vagaRepository.save(vaga);
         // unico caminho de encerramento (nao ha encerramento automatico por prazo) e de publicacao de rascunho

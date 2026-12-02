@@ -168,7 +168,7 @@ class CandidaturaServiceTest {
     @Test
     void alterarStatusDeveMudarEtapaERegistrarQuemMudou() {
         Candidatura candidatura = candidatura(20L, vaga(10L, Vaga.Status.aberta), Candidatura.Status.inscrito);
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidatura));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidatura));
         when(usuarioRepository.getReferenceById(7L)).thenReturn(usuario(7L, Usuario.Perfil.rh));
 
         CandidaturaResponse resposta = candidaturaService.alterarStatus(20L,
@@ -188,7 +188,7 @@ class CandidaturaServiceTest {
     @Test
     void agendarEntrevistaGravaEmUtcMudaAEtapaEAvisaNoHorarioDeBrasilia() {
         Candidatura candidatura = candidatura(20L, vaga(10L, Vaga.Status.aberta), Candidatura.Status.em_triagem);
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidatura));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidatura));
         when(usuarioRepository.getReferenceById(7L)).thenReturn(usuario(7L, Usuario.Perfil.rh));
         Instant quando = Instant.parse("2030-10-15T17:30:00Z");
 
@@ -208,7 +208,7 @@ class CandidaturaServiceTest {
     @Test
     void agendarEntrevistaEmVagaDeOutroRhDeveSerNegado() {
         Candidatura candidatura = candidatura(20L, vaga(10L, Vaga.Status.aberta), Candidatura.Status.em_triagem);
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidatura));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidatura));
 
         assertThatThrownBy(() -> candidaturaService.agendarEntrevista(20L,
             new EntrevistaRequest(Instant.parse("2030-10-15T17:30:00Z")), PAULO))
@@ -220,7 +220,7 @@ class CandidaturaServiceTest {
     @Test
     void alterarParaOMesmoStatusNaoDeveGerarHistorico() {
         Candidatura candidatura = candidatura(20L, vaga(10L, Vaga.Status.aberta), Candidatura.Status.entrevista);
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidatura));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidatura));
 
         candidaturaService.alterarStatus(20L, new StatusCandidaturaRequest(Candidatura.Status.entrevista, null), RITA);
 
@@ -230,7 +230,7 @@ class CandidaturaServiceTest {
     @Test
     void alterarStatusEmVagaDeOutroRhDeveSerNegado() {
         Candidatura candidatura = candidatura(20L, vaga(10L, Vaga.Status.aberta), Candidatura.Status.inscrito);
-        when(candidaturaRepository.findById(20L)).thenReturn(Optional.of(candidatura));
+        when(candidaturaRepository.buscarParaAlteracao(20L)).thenReturn(Optional.of(candidatura));
 
         assertThatThrownBy(() -> candidaturaService.alterarStatus(20L,
             new StatusCandidaturaRequest(Candidatura.Status.aprovado, null), PAULO))

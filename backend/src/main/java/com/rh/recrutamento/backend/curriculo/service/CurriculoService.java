@@ -21,8 +21,12 @@ import com.rh.recrutamento.backend.curriculo.mapper.CurriculoMapper;
 import com.rh.recrutamento.backend.curriculo.repository.CurriculoRepository;
 import com.rh.recrutamento.backend.usuario.entity.Usuario;
 import com.rh.recrutamento.backend.usuario.repository.UsuarioRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -32,6 +36,7 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class CurriculoService {
 
+    private static final Logger log = LoggerFactory.getLogger(CurriculoService.class);
     private static final String PASTA_ARQUIVOS = "curriculo";
 
     private final CurriculoRepository curriculoRepository;
@@ -115,8 +120,7 @@ public class CurriculoService {
     /** Anexa (ou substitui) o PDF do curriculo. */
     @Transactional
     public CurriculoResponse anexarArquivo(Long id, MultipartFile arquivo, UsuarioLogado logado) {
-        Curriculo curriculo = obterCurriculo(id);
-        verificarDono(curriculo, logado);
+        Curriculo curriculo = obterParaAlterarArquivo(id, logado);
         CurriculoArquivo anterior = curriculo.getArquivo();
         // definirArquivo atualiza a entidade existente no lugar, entao o nome antigo precisa ser lido antes.
         String nomeAnterior = anterior != null ? anterior.getNomeArmazenado() : null;
@@ -126,14 +130,44 @@ public class CurriculoService {
                 "O currículo deve estar em PDF. Salve o seu arquivo nesse formato e envie novamente.");
         }
         String nomeArmazenado = arquivoStorage.salvar(PASTA_ARQUIVOS, arquivo, "pdf");
+        sincronizarArquivos(nomeArmazenado, nomeAnterior);
         curriculo.definirArquivo(new CurriculoArquivo(
             arquivo.getOriginalFilename(), nomeArmazenado, arquivo.getContentType(), arquivo.getSize()));
 
-        Curriculo salvo = curriculoRepository.save(curriculo);
-        if (nomeAnterior != null) {
-            arquivoStorage.remover(PASTA_ARQUIVOS, nomeAnterior);
+        return curriculoMapper.toResponse(curriculoRepository.save(curriculo));
+    }
+
+    @Transactional
+    public CurriculoResponse removerArquivo(Long id, UsuarioLogado logado) {
+        Curriculo curriculo = obterParaAlterarArquivo(id, logado);
+        CurriculoArquivo arquivo = curriculo.getArquivo();
+        if (arquivo != null) {
+            curriculo.removerArquivo();
+            sincronizarArquivos(null, arquivo.getNomeArmazenado());
         }
-        return curriculoMapper.toResponse(salvo);
+        return curriculoMapper.toResponse(curriculo);
+    }
+
+    /** O arquivo anterior permanece acessível se a transação falhar. */
+    private void sincronizarArquivos(String novo, String anterior) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                String obsoleto = switch (status) {
+                    case STATUS_COMMITTED -> anterior;
+                    case STATUS_ROLLED_BACK -> novo;
+                    default -> null;
+                };
+                if (obsoleto == null) {
+                    return;
+                }
+                try {
+                    arquivoStorage.remover(PASTA_ARQUIVOS, obsoleto);
+                } catch (RuntimeException erro) {
+                    log.warn("Falha ao limpar arquivo de currículo sem vínculo: {}", obsoleto, erro);
+                }
+            }
+        });
     }
 
     public ArquivoBaixado baixarArquivo(Long id, UsuarioLogado logado) {
@@ -169,6 +203,13 @@ public class CurriculoService {
     private Curriculo obterCurriculo(Long id) {
         return curriculoRepository.findById(id)
             .orElseThrow(() -> new RecursoNaoEncontradoException("Curriculo " + id + " nao encontrado."));
+    }
+
+    private Curriculo obterParaAlterarArquivo(Long id, UsuarioLogado logado) {
+        Curriculo curriculo = curriculoRepository.buscarParaAlterarArquivo(id)
+            .orElseThrow(() -> new RecursoNaoEncontradoException("Curriculo " + id + " nao encontrado."));
+        verificarDono(curriculo, logado);
+        return curriculo;
     }
 
     private Usuario obterCandidato(Long usuarioId) {

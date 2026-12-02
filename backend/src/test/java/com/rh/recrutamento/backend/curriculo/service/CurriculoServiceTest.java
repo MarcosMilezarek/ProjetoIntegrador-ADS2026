@@ -21,6 +21,7 @@ import com.rh.recrutamento.backend.curriculo.repository.CurriculoRepository;
 import com.rh.recrutamento.backend.usuario.entity.Usuario;
 import com.rh.recrutamento.backend.usuario.repository.UsuarioRepository;
 import com.rh.recrutamento.backend.curriculo.mapper.CurriculoMapperImpl;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +30,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -61,6 +64,12 @@ class CurriculoServiceTest {
     void montarService() {
         curriculoService = new CurriculoService(
             curriculoRepository, usuarioRepository, new CurriculoMapperImpl(), arquivoStorage, candidaturaRepository);
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void limparSincronizacao() {
+        TransactionSynchronizationManager.clearSynchronization();
     }
 
     @Test
@@ -233,7 +242,7 @@ class CurriculoServiceTest {
     @Test
     void anexarArquivoDeveGuardarMetadadosDoPdf() {
         Curriculo curriculo = curriculoDe(5L, candidato(1L));
-        when(curriculoRepository.findById(5L)).thenReturn(Optional.of(curriculo));
+        when(curriculoRepository.buscarParaAlterarArquivo(5L)).thenReturn(Optional.of(curriculo));
         when(curriculoRepository.save(any(Curriculo.class))).thenAnswer(inv -> inv.getArgument(0));
         when(arquivoStorage.salvar(eq("curriculo"), any(), eq("pdf"))).thenReturn("gerado.pdf");
 
@@ -255,7 +264,7 @@ class CurriculoServiceTest {
     void anexarArquivoDeveApagarOAnteriorAoSubstituir() {
         Curriculo curriculo = curriculoDe(5L, candidato(1L));
         curriculo.definirArquivo(new CurriculoArquivo("antigo.pdf", "antigo-gerado.pdf", "application/pdf", 10L));
-        when(curriculoRepository.findById(5L)).thenReturn(Optional.of(curriculo));
+        when(curriculoRepository.buscarParaAlterarArquivo(5L)).thenReturn(Optional.of(curriculo));
         when(curriculoRepository.save(any(Curriculo.class))).thenAnswer(inv -> inv.getArgument(0));
         when(arquivoStorage.salvar(eq("curriculo"), any(), eq("pdf"))).thenReturn("novo-gerado.pdf");
 
@@ -263,12 +272,15 @@ class CurriculoServiceTest {
             "arquivo", "novo.pdf", "application/pdf", "novo".getBytes()), candidatoLogado(1L));
 
         assertThat(curriculo.getArquivo().getNomeArmazenado()).isEqualTo("novo-gerado.pdf");
+        verify(arquivoStorage, never()).remover(any(), any());
+        TransactionSynchronizationManager.getSynchronizations().forEach(
+            sincronizacao -> sincronizacao.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
         verify(arquivoStorage).remover("curriculo", "antigo-gerado.pdf");
     }
 
     @Test
     void anexarArquivoQueNaoEhPdfDeveSerRecusadoSemGravar() {
-        when(curriculoRepository.findById(5L)).thenReturn(Optional.of(curriculoDe(5L, candidato(1L))));
+        when(curriculoRepository.buscarParaAlterarArquivo(5L)).thenReturn(Optional.of(curriculoDe(5L, candidato(1L))));
 
         assertThatThrownBy(() -> curriculoService.anexarArquivo(5L, new MockMultipartFile(
             "arquivo", "foto.png", "image/png", "png".getBytes()), candidatoLogado(1L)))
@@ -312,7 +324,7 @@ class CurriculoServiceTest {
 
     @Test
     void anexarArquivoEmCurriculoDeOutroCandidatoDeveSerNegado() {
-        when(curriculoRepository.findById(5L)).thenReturn(Optional.of(curriculoDe(5L, candidato(1L))));
+        when(curriculoRepository.buscarParaAlterarArquivo(5L)).thenReturn(Optional.of(curriculoDe(5L, candidato(1L))));
 
         assertThatThrownBy(() -> curriculoService.anexarArquivo(5L, new MockMultipartFile(
             "arquivo", "x.pdf", "application/pdf", "x".getBytes()), candidatoLogado(2L)))

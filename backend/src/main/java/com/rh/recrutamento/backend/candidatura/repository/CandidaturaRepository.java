@@ -1,12 +1,25 @@
 package com.rh.recrutamento.backend.candidatura.repository;
 
 import com.rh.recrutamento.backend.candidatura.entity.Candidatura;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface CandidaturaRepository extends JpaRepository<Candidatura, Long> {
+
+    /** Serializa mudanças de etapa e operações que dependem da etapa. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Candidatura c where c.id = :id")
+    Optional<Candidatura> buscarParaAlteracao(Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Candidatura c where c.id = (select d.candidatura.id from Documento d where d.id = :documentoId)")
+    Optional<Candidatura> buscarParaRevisaoDeDocumento(Long documentoId);
 
     boolean existsByCandidato_IdAndVaga_Id(Long candidatoId, Long vagaId);
 

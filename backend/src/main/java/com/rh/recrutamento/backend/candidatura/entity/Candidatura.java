@@ -97,6 +97,13 @@ public class Candidatura {
             this.rotulo = rotulo;
         }
 
+        public boolean emAndamento() {
+            return switch (this) {
+                case inscrito, em_triagem, entrevista, aprovado -> true;
+                case reprovado, contratado, cancelado -> false;
+            };
+        }
+
         public String getRotulo() {
             return rotulo;
         }

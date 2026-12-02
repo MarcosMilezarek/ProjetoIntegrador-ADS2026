@@ -6,6 +6,7 @@ import com.rh.recrutamento.backend.documento.dto.response.DocumentosDaCandidatur
 import com.rh.recrutamento.backend.documento.dto.response.TipoDocumentoResponse;
 import com.rh.recrutamento.backend.documento.entity.Documento;
 import com.rh.recrutamento.backend.documento.service.DocumentoService;
+import com.rh.recrutamento.backend.vaga.entity.Vaga.TipoContrato;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,10 +28,10 @@ public class DocumentoController {
         this.documentoService = documentoService;
     }
 
-    /** Lista fechada de tipos de documento (o upload recebe o codigo). */
+    /** Tipos de documento do regime, ou a lista anterior se ele nao for informado. */
     @GetMapping("/documentos/tipos")
-    public ResponseEntity<List<TipoDocumentoResponse>> listarTipos() {
-        return ResponseEntity.ok(documentoService.listarTipos());
+    public ResponseEntity<List<TipoDocumentoResponse>> listarTipos(@RequestParam(required = false) TipoContrato tipoContrato) {
+        return ResponseEntity.ok(documentoService.listarTipos(tipoContrato));
     }
 
     /** Quadro de enviados e pendentes da candidatura, igual para o candidato e para o RH. */
@@ -42,7 +43,7 @@ public class DocumentoController {
 
     /**
      * O candidato envia um documento (PDF ou DOCX, ate 5MB) de uma candidatura aprovada. "tipo" e o
-     * codigo da lista (GET /documentos/tipos); reenviar o mesmo tipo substitui o anterior.
+     * codigo da lista da candidatura; reenviar o mesmo tipo permitido substitui o anterior.
      */
     @PostMapping(path = "/candidaturas/{candidaturaId}/documentos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<DocumentoResponse> enviar(@PathVariable Long candidaturaId,

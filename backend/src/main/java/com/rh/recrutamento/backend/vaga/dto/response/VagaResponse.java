@@ -1,5 +1,6 @@
 package com.rh.recrutamento.backend.vaga.dto.response;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -17,6 +18,7 @@ public record VagaResponse(
     String tipoContrato,
     String status,
     LocalDate prazo,
+    BigDecimal salario,
     LocalDateTime criadoEm,
     LocalDateTime atualizadoEm
 ) {}

@@ -16,6 +16,7 @@ import com.rh.recrutamento.backend.documento.mapper.DocumentoMapper;
 import com.rh.recrutamento.backend.documento.repository.DocumentoRepository;
 import com.rh.recrutamento.backend.notificacao.entity.Notificacao;
 import com.rh.recrutamento.backend.notificacao.service.NotificacaoService;
+import com.rh.recrutamento.backend.vaga.entity.Vaga.TipoContrato;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -36,26 +37,29 @@ import java.util.stream.Collectors;
 public class DocumentoService {
 
     private static final String PASTA_ARQUIVOS = "documento";
+    private static final String DOCUMENTOS_CANCELADOS = "Os documentos de uma candidatura cancelada ficam disponíveis apenas para consulta.";
 
     private final DocumentoRepository documentoRepository;
     private final CandidaturaRepository candidaturaRepository;
     private final DocumentoMapper documentoMapper;
     private final ArquivoStorage arquivoStorage;
     private final NotificacaoService notificacaoService;
+    private final CatalogoDocumentos catalogoDocumentos;
 
     public DocumentoService(DocumentoRepository documentoRepository, CandidaturaRepository candidaturaRepository,
                             DocumentoMapper documentoMapper, ArquivoStorage arquivoStorage,
-                            NotificacaoService notificacaoService) {
+                            NotificacaoService notificacaoService, CatalogoDocumentos catalogoDocumentos) {
         this.documentoRepository = documentoRepository;
         this.candidaturaRepository = candidaturaRepository;
         this.documentoMapper = documentoMapper;
         this.arquivoStorage = arquivoStorage;
         this.notificacaoService = notificacaoService;
+        this.catalogoDocumentos = catalogoDocumentos;
     }
 
-    /** A lista fechada de tipos, na ordem de exibicao. */
-    public List<TipoDocumentoResponse> listarTipos() {
-        return Arrays.stream(Documento.Tipo.values()).map(TipoDocumentoResponse::de).toList();
+    /** Tipos aceitos para o regime, na ordem de exibicao. */
+    public List<TipoDocumentoResponse> listarTipos(TipoContrato regime) {
+        return catalogoDocumentos.paraRegime(regime).stream().map(TipoDocumentoResponse::de).toList();
     }
 
     /**
@@ -64,19 +68,21 @@ public class DocumentoService {
      */
     @Transactional
     public DocumentoResponse enviar(Long candidaturaId, String tipo, MultipartFile arquivo, UsuarioLogado logado) {
-        Candidatura candidatura = obterCandidatura(candidaturaId);
+        Candidatura candidatura = candidaturaRepository.buscarParaAlteracao(candidaturaId)
+            .orElseThrow(() -> new RecursoNaoEncontradoException("Candidatura " + candidaturaId + " não encontrada."));
         if (!candidatura.getCandidato().getId().equals(logado.id())) {
             throw new AcessoNegadoException("Você só pode enviar documentos das suas próprias candidaturas.");
         }
+        exigirDocumentosEditaveis(candidatura);
         if (candidatura.getStatus() != Candidatura.Status.aprovado
                 && candidatura.getStatus() != Candidatura.Status.contratado) {
             throw new DocumentoNaoPermitidoException();
         }
-        Documento.Tipo tipoDocumento = Arrays.stream(Documento.Tipo.values())
+        Documento.Tipo tipoDocumento = catalogoDocumentos.paraRegime(candidatura.getVaga().getTipoContrato()).stream()
             .filter(t -> t.name().equalsIgnoreCase(tipo == null ? "" : tipo.trim()))
             .findFirst()
             .orElseThrow(() -> new ArquivoInvalidoException(
-                "Tipo de documento não reconhecido. Escolha um dos tipos da lista para continuar."));
+                "Tipo de documento indisponível para esta candidatura. Atualize a página e confira a lista de envio."));
         Documento.Formato formato = Arrays.stream(Documento.Formato.values())
             .filter(f -> f.getContentType().equalsIgnoreCase(arquivo.getContentType()))
             .findFirst()
@@ -108,12 +114,14 @@ public class DocumentoService {
      */
     @Transactional
     public DocumentoResponse avaliar(Long id, Documento.Status resultado, UsuarioLogado logado) {
-        Documento documento = documentoRepository.findById(id)
+        Candidatura candidatura = candidaturaRepository.buscarParaRevisaoDeDocumento(id)
             .orElseThrow(() -> new RecursoNaoEncontradoException("Documento " + id + " não encontrado."));
-        Candidatura candidatura = documento.getCandidatura();
         if (!logado.gerencia(candidatura.getVaga())) {
             throw new AcessoNegadoException("Esta vaga está sob responsabilidade de outro RH.");
         }
+        exigirDocumentosEditaveis(candidatura);
+        Documento documento = documentoRepository.findById(id)
+            .orElseThrow(() -> new RecursoNaoEncontradoException("Documento " + id + " não encontrado."));
         if (documento.getStatus() != resultado) {
             documento.alterarStatus(resultado);
             String descricao = documento.nomeDoTipo() + " da vaga " + candidatura.getVaga().getTitulo();
@@ -121,22 +129,28 @@ public class DocumentoService {
                 notificacaoService.notificar(candidatura.getCandidato(), Notificacao.Tipo.candidatura, candidatura.getId(),
                     "Documento aprovado", "Seu documento " + descricao + " foi aprovado. Obrigado pelo envio!");
             } else {
+                boolean aceitaReenvio = documento.getTipo() != null
+                    && catalogoDocumentos.paraRegime(candidatura.getVaga().getTipoContrato()).contains(documento.getTipo());
+                String titulo = aceitaReenvio ? "Precisamos de um novo envio" : "Documento recusado";
+                String mensagem = "Não conseguimos aprovar o documento " + descricao + ".";
+                if (aceitaReenvio) {
+                    mensagem += " Envie uma nova versão na tela de Documentos para o RH analisar novamente.";
+                }
                 notificacaoService.notificar(candidatura.getCandidato(), Notificacao.Tipo.candidatura, candidatura.getId(),
-                    "Precisamos de um novo envio", "Não conseguimos aprovar o documento " + descricao
-                        + " desta vez. Sem problema: envie uma nova versão na tela de Documentos e o RH analisa novamente.");
+                    titulo, mensagem);
             }
         }
         return documentoMapper.toResponse(documento);
     }
 
     /** Nomes dos documentos obrigatorios que ainda nao foram aprovados pelo RH (vazio = pode contratar). */
-    public List<String> obrigatoriosNaoAprovados(Long candidaturaId) {
-        Set<Documento.Tipo> aprovados = documentoRepository.findByCandidatura_IdOrderByDataEnvioDesc(candidaturaId).stream()
+    public List<String> obrigatoriosNaoAprovados(Candidatura candidatura) {
+        Set<Documento.Tipo> aprovados = documentoRepository.findByCandidatura_IdOrderByDataEnvioDesc(candidatura.getId()).stream()
             .filter(d -> d.getStatus() == Documento.Status.aprovado)
             .map(Documento::getTipo)
             .filter(Objects::nonNull)
             .collect(Collectors.toSet());
-        return Arrays.stream(Documento.Tipo.values())
+        return catalogoDocumentos.paraRegime(candidatura.getVaga().getTipoContrato()).stream()
             .filter(Documento.Tipo::isObrigatorio)
             .filter(t -> !aprovados.contains(t))
             .map(Documento.Tipo::getNome)
@@ -153,16 +167,20 @@ public class DocumentoService {
             .map(Documento::getTipo)
             .filter(Objects::nonNull)
             .collect(Collectors.toSet());
-        List<TipoDocumentoResponse> pendentes = Arrays.stream(Documento.Tipo.values())
+        boolean somenteLeitura = candidatura.getStatus() == Candidatura.Status.cancelado;
+        List<Documento.Tipo> permitidos = somenteLeitura ? List.of()
+            : catalogoDocumentos.paraRegime(candidatura.getVaga().getTipoContrato());
+        List<TipoDocumentoResponse> pendentes = permitidos.stream()
             .filter(t -> !tiposEnviados.contains(t))
             .map(TipoDocumentoResponse::de)
             .toList();
-        long totalExigidos = Arrays.stream(Documento.Tipo.values()).filter(Documento.Tipo::isObrigatorio).count();
-        long enviadosExigidos = tiposEnviados.stream().filter(Documento.Tipo::isObrigatorio).count();
+        List<Documento.Tipo> exigidos = permitidos.stream().filter(Documento.Tipo::isObrigatorio).toList();
+        long enviadosExigidos = exigidos.stream().filter(tiposEnviados::contains).count();
 
         return new DocumentosDaCandidaturaResponse(candidatura.getId(), candidatura.getCandidato().getId(),
             candidatura.getCandidato().getNome(), candidatura.getVaga().getId(), candidatura.getVaga().getTitulo(),
-            enviadosExigidos, totalExigidos, enviados.stream().map(documentoMapper::toResponse).toList(), pendentes);
+            enviadosExigidos, exigidos.size(), enviados.stream().map(documentoMapper::toResponse).toList(),
+            pendentes, permitidos.stream().map(TipoDocumentoResponse::de).toList(), somenteLeitura);
     }
 
     /** Lista conforme o papel; candidatoId (opcional) filtra os documentos de um candidato. */
@@ -189,6 +207,12 @@ public class DocumentoService {
             documento.nomeDoTipo() + "." + documento.getFormato().name(),
             documento.getFormato().getContentType(),
             arquivoStorage.ler(PASTA_ARQUIVOS, documento.getArquivoUrl()));
+    }
+
+    private void exigirDocumentosEditaveis(Candidatura candidatura) {
+        if (candidatura.getStatus() == Candidatura.Status.cancelado) {
+            throw new DocumentoNaoPermitidoException(DOCUMENTOS_CANCELADOS);
+        }
     }
 
     /** O dono da candidatura, o RH responsavel pela vaga ou o administrador. */

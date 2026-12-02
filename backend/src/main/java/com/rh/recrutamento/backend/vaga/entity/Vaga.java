@@ -6,6 +6,7 @@ import lombok.Getter;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -54,6 +55,9 @@ public class Vaga {
 
     private LocalDate prazo;
 
+    @Column(precision = 12, scale = 2)
+    private BigDecimal salario;
+
     @CreationTimestamp
     @Column(name = "criado_em", nullable = false, updatable = false)
     private LocalDateTime criadoEm;
@@ -96,6 +100,10 @@ public class Vaga {
         this.tipoContrato = tipoContrato;
         this.status = status;
         this.prazo = prazo;
+    }
+
+    public void atualizarSalario(BigDecimal salario) {
+        this.salario = salario;
     }
 
     public enum Modalidade { presencial, remoto, hibrido }
