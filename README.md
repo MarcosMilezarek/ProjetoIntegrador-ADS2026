@@ -137,6 +137,18 @@ npm run dev
 
 O frontend abre em `http://localhost:5173`. Sem o `.env.development.local`, o servidor do Vite repassa as chamadas de `/api` para a demo em https://upteam.duckdns.org, conforme o [vite.config.ts](frontend/vite.config.ts).
 
+### Prévia local dos documentos por regime
+
+A documentação do projeto ainda não enumera os documentos de cada regime. Com a configuração padrão, a API mantém a lista em uso. Para testar a proposta em um banco local, defina `TEAMUP_DOCUMENTOS_POR_REGIME=true` antes de iniciar o backend e conecte o frontend a `http://localhost:8080/api` com `VITE_USE_MOCK_API=false`. O Flyway adiciona os novos tipos sem reclassificar os envios anteriores.
+
+| Regime | Proposta para validação |
+| --- | --- |
+| CLT | RG, CPF, CTPS, título de eleitor, comprovantes de residência e escolaridade, foto 3x4, PIS/PASEP, certidão de nascimento ou casamento e dados bancários. Certificado de reservista nas condições já exibidas. |
+| PJ | RG e CPF do representante, comprovante de inscrição no CNPJ, ato constitutivo ou CCMEI e dados bancários. |
+| Estágio | RG, CPF, comprovante de residência, declaração de matrícula atualizada, termo de compromisso de estágio e dados bancários. |
+
+Na prévia, vagas sem regime e vagas temporárias usam a lista em vigor. Se o regime da vaga mudar, a lista e a contagem passam a usar o novo regime. Os arquivos enviados continuam no histórico com o status de revisão. Um tipo fora da lista atual fica disponível para consulta, sem novo envio daquele tipo. A alteração também preserva a etapa de cada candidatura.
+
 ### Dados de teste (opcional)
 
 Com o backend já iniciado uma vez (para o Flyway criar as tabelas):
